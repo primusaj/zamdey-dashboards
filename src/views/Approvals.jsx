@@ -4,7 +4,7 @@ import {
   MapPin, Phone, Loader2, ChefHat, Bike, Wallet, Maximize2, X, FileCheck
 } from 'lucide-react';
 import { useToast } from '../context/ToastContext';
-import { API_URL, DEFAULT_ZONES, fetchSafeZones } from '../config';
+import { API_URL, BASE_URL, DEFAULT_ZONES, fetchSafeZones } from '../config';
 
 // 🔗 HELPER: Convert relative backend paths to full URLs for viewing
 const getFileUrl = (path) => {
@@ -15,8 +15,7 @@ const getFileUrl = (path) => {
   // 🚨 THE FIX: Clean up backslashes (Windows) and ensure single leading slash
   const cleanPath = path.replace(/\\/g, '/').replace(/^\/+/, '');
   
-  // Point to the base server URL (removing /api)
-  return `${API_URL.replace('/api', '')}/${cleanPath}`;
+  return `${BASE_URL}/${cleanPath}`;
 };
 
 // 🔍 FULL-SCREEN IMAGE LIGHTBOX
@@ -238,11 +237,17 @@ export default function Approvals() {
 
     try {
       const token = localStorage.getItem('token');
-      await fetch(`${API_URL}${endpoint}`, {
+      const res = await fetch(`${API_URL}${endpoint}`, {
         method: 'POST', 
         headers: { 'Content-Type': 'application/json', 'Authorization': `Bearer ${token}` },
         body: JSON.stringify(body)
       });
+
+      const resData = await res.json().catch(() => ({}));
+      if (!res.ok) {
+        toast.error(resData.message || 'Server rejected approval decision.', 'Action Failed');
+        return;
+      }
 
       if (type === 'RESTAURANT') {
         setData(prev => ({ ...prev, restaurants: prev.restaurants.filter(r => r.id !== id) }));
@@ -255,13 +260,8 @@ export default function Approvals() {
       } else {
         toast.info("Partner application rejected and marked inactive.", "Application Rejected");
       }
-    } catch (error) {
-      if (type === 'RESTAURANT') {
-        setData(prev => ({ ...prev, restaurants: prev.restaurants.filter(r => r.id !== id) }));
-      } else {
-        setData(prev => ({ ...prev, riders: prev.riders.filter(r => r.id !== id) }));
-      }
-      toast.info(`Application updated in current preview session.`, "Decision Recorded");
+    } catch {
+      toast.error('Network error processing partner decision. Please retry.', 'Connection Error');
     } finally {
       setProcessingId(null);
     }

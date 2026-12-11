@@ -23,8 +23,15 @@ import {
   AlertCircle,
   FileText,
   ChevronDown,
+  MessageCircle,
 } from 'lucide-react';
-import { API_URL, DEFAULT_ZONES, fetchSafeZones } from '../config';
+import {
+  API_URL,
+  DEFAULT_ZONES,
+  fetchPlatformSettings,
+  fetchSafeZones,
+  getWhatsAppHref,
+} from '../config';
 import { useToast } from '../context/ToastContext';
 import {
   loginSchema,
@@ -59,6 +66,7 @@ export default function Login({ onLogin }) {
   const [showRegPassword, setShowRegPassword] = useState(false);
   const [authBanner, setAuthBanner] = useState(null);
   const [heroImgFailed, setHeroImgFailed] = useState(false);
+  const [supportSettings, setSupportSettings] = useState(null);
 
   const [files, setFiles] = useState({
     idCardFront: null,
@@ -104,17 +112,23 @@ export default function Login({ onLogin }) {
 
   useEffect(() => {
     let isMounted = true;
-    const loadZones = async () => {
+    const loadPublicData = async () => {
       try {
-        const safeZones = await fetchSafeZones();
+        const [safeZones, support] = await Promise.all([
+          fetchSafeZones(),
+          fetchPlatformSettings(null, false),
+        ]);
         if (isMounted && safeZones && safeZones.length > 0) {
           setZones(safeZones);
+        }
+        if (isMounted && support) {
+          setSupportSettings(support);
         }
       } catch {
         if (isMounted) setZones(DEFAULT_ZONES);
       }
     };
-    loadZones();
+    loadPublicData();
     return () => {
       isMounted = false;
     };
@@ -238,7 +252,10 @@ export default function Login({ onLogin }) {
           setAuthBanner({ type: 'info', message: msg });
           toast.info(msg, 'Account Pending');
         } else if (res.status === 403 && resData.message?.includes('suspended')) {
-          const msg = 'This account is currently suspended. Please contact partner support.';
+          const contactHint = supportSettings?.support_phone
+            ? ` Please contact partner support (${supportSettings.support_phone}).`
+            : ' Please contact partner support.';
+          const msg = `This account is currently suspended.${contactHint}`;
           setAuthBanner({ type: 'error', message: msg });
           toast.error(msg, 'Account Suspended');
         } else {
@@ -1003,9 +1020,34 @@ export default function Login({ onLogin }) {
         </div>
 
         {/* Quiet Footer */}
-        <div className="w-full max-w-md mx-auto pt-4 border-t border-slate-100 flex items-center justify-between text-xs text-slate-400">
+        <div className="w-full max-w-md mx-auto pt-4 border-t border-slate-100 flex flex-wrap items-center justify-between gap-2 text-xs text-slate-400">
           <span>Zamdey Operations</span>
-          <span>Admin · Vendor · Rider</span>
+          {supportSettings?.support_phone || supportSettings?.support_whatsapp ? (
+            <div className="flex items-center gap-3">
+              {supportSettings.support_phone && (
+                <a
+                  href={`tel:${supportSettings.support_phone.replace(/\s+/g, '')}`}
+                  className="inline-flex items-center gap-1 text-slate-600 hover:text-indigo-700 font-medium"
+                >
+                  <Phone size={12} />
+                  <span>{supportSettings.support_phone}</span>
+                </a>
+              )}
+              {supportSettings.support_whatsapp && (
+                <a
+                  href={getWhatsAppHref(supportSettings.support_whatsapp)}
+                  target="_blank"
+                  rel="noreferrer"
+                  className="inline-flex items-center gap-1 text-emerald-700 hover:text-emerald-800 font-medium"
+                >
+                  <MessageCircle size={12} />
+                  <span>WhatsApp</span>
+                </a>
+              )}
+            </div>
+          ) : (
+            <span>Admin · Vendor · Rider</span>
+          )}
         </div>
       </div>
 

@@ -9,7 +9,7 @@ import {
 } from 'lucide-react';
 
 // 🔗 CONFIG
-const API_URL = import.meta.env.VITE_API_URL || 'https://zamdey-backend.onrender.com/api';
+import { API_URL } from '../config';
 
 // --- COMPONENTS ---
 const StatCard = ({ label, value, sub, icon: Icon, color = "slate", trend }) => (
@@ -150,13 +150,12 @@ export default function Analytics() {
        
        relevantOrders.forEach(o => {
           const d = new Date(o.created_at);
-          const diffTime = Math.abs(now - d);
-          const diffDays = Math.ceil(diffTime / (1000 * 60 * 60 * 24));
+          const diffDays = Math.floor((now - d) / (1000 * 60 * 60 * 24));
           
-          if (diffDays <= 28) {
+          if (diffDays >= 0 && diffDays < 28) {
              const profit = Number(o.platform_profit) || 0;
-             const weekIndex = 3 - Math.floor((diffDays - 1) / 7); 
-             if (weekIndex >= 0) buckets[weekIndex].revenue += profit;
+             const weekIndex = Math.min(3, Math.max(0, 3 - Math.floor(diffDays / 7)));
+             buckets[weekIndex].revenue += profit;
           }
        });
        dataPoints = buckets;

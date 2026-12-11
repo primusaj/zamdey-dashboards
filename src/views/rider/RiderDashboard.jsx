@@ -21,7 +21,7 @@ import {
 } from 'lucide-react';
 import { useToast } from '../../context/ToastContext';
 import { otpVerificationSchema } from '../../schemas';
-import { API_URL, BASE_URL, fetchSafeZones } from '../../config';
+import { API_URL, BASE_URL, fetchLiveZones, getWhatsAppHref, hasRealZones } from '../../config';
 import { io } from 'socket.io-client';
 
 const ACCEPT_ERROR_MESSAGES = {
@@ -31,10 +31,10 @@ const ACCEPT_ERROR_MESSAGES = {
   RIDER_ALREADY_BUSY: 'Finish or release your current active mission first.',
 };
 
-export default function RiderDashboard() {
+export default function RiderDashboard({ zones: propZones = [], platformSettings }) {
   const toast = useToast();
   const [riderProfile, setRiderProfile] = useState(null);
-  const [zones, setZones] = useState([]);
+  const [zones, setZones] = useState(() => (hasRealZones(propZones) ? propZones : []));
   const [isOnline, setIsOnline] = useState(false);
   const [isToggling, setIsToggling] = useState(false);
 
@@ -58,9 +58,10 @@ export default function RiderDashboard() {
   const socketRef = useRef(null);
   const audioCtxRef = useRef(null);
   const isOnlineRef = useRef(false);
+  const riderStatusRef = useRef('OFFLINE');
   const activeCountRef = useRef(0);
   const profileRef = useRef(null);
-  const zonesRef = useRef([]);
+  const zonesRef = useRef(hasRealZones(propZones) ? propZones : []);
 
   useEffect(() => {
     isOnlineRef.current = isOnline;
@@ -112,6 +113,15 @@ export default function RiderDashboard() {
     const current = raw?.order || raw || {};
     const isLocked = current.status === 'ACCEPTED';
     const id = current.id || current._id;
+    const deliveryFee = Number(current.delivery_fee || 0);
+    const commissionRate = Number(profileRef.current?.delivery_commission_rate || 15);
+    const netExpectedPayout =
+      current.status === 'DELIVERED' && current.rider_profit != null
+        ? Number(current.rider_profit)
+        : deliveryFee > 0
+          ? Math.round(deliveryFee * (1 - commissionRate / 100))
+          : Number(current.rider_profit ?? 0);
+
     return {
       id,
       ticket:
@@ -145,9 +155,9 @@ export default function RiderDashboard() {
       instructions: current.delivery_instructions || '',
       isLocked,
       status: current.status || 'READY_FOR_PICKUP',
-      payout: Number(
-        current.delivery_fee ?? current.rider_profit ?? 0
-      ),
+      payout: netExpectedPayout,
+      grossFee: deliveryFee,
+      items: Array.isArray(current.items) ? current.items : [],
       createdAt: current.created_at || new Date().toISOString(),
     };
   }, []);
@@ -159,11 +169,13 @@ export default function RiderDashboard() {
     const keys = [];
 
     if (rawZone && rawZone !== 'Unassigned') {
+      const trimmedRaw = String(rawZone).trim();
       keys.push(String(rawZone));
-      const normalized = String(rawZone).trim().toLowerCase();
+      if (trimmedRaw && trimmedRaw !== rawZone) keys.push(trimmedRaw);
+      const normalized = trimmedRaw.toLowerCase();
       const matched = (availableZones || []).find(
         (z) =>
-          String(z.id) === String(rawZone) ||
+          String(z.id) === trimmedRaw ||
           String(z.name || '').trim().toLowerCase() === normalized
       );
       if (matched?.id) keys.push(String(matched.id));
@@ -198,6 +210,17 @@ export default function RiderDashboard() {
     [resolveZoneKeys]
   );
 
+  // Re-join zone rooms automatically if App.jsx supplies real DB zones after initial mount
+  useEffect(() => {
+    if (hasRealZones(propZones)) {
+      zonesRef.current = propZones;
+      setZones(propZones);
+      if (socketRef.current?.connected && profileRef.current) {
+        joinRooms(socketRef.current, profileRef.current, propZones);
+      }
+    }
+  }, [propZones, joinRooms]);
+
   const fetchDashboardState = useCallback(
     async (manual = false) => {
       if (manual) setIsRefreshing(true);
@@ -213,23 +236,34 @@ export default function RiderDashboard() {
         const [profileRes, ordersRes, fetchedZones] = await Promise.all([
           fetch(`${API_URL}/rider/profile`, { headers }),
           fetch(`${API_URL}/rider/orders`, { headers }),
-          zonesRef.current.length > 0
+          hasRealZones(zonesRef.current)
             ? Promise.resolve(zonesRef.current)
-            : fetchSafeZones(),
+            : fetchLiveZones(),
         ]);
 
-        if (Array.isArray(fetchedZones) && fetchedZones.length > 0) {
+        if (hasRealZones(fetchedZones)) {
+          const hadRealZones = hasRealZones(zonesRef.current);
           zonesRef.current = fetchedZones;
           setZones(fetchedZones);
+          if (!hadRealZones && socketRef.current?.connected && profileRef.current) {
+            joinRooms(socketRef.current, profileRef.current, fetchedZones);
+          }
         }
 
         let profileData = null;
         if (profileRes.ok) {
           profileData = await profileRes.json();
+          const nextOnline = Boolean(profileData.is_online);
+          const prevZone = profileRef.current?.current_zone;
           profileRef.current = profileData;
+          isOnlineRef.current = nextOnline;
+          riderStatusRef.current = profileData.status || (nextOnline ? 'AVAILABLE' : 'OFFLINE');
           setRiderProfile(profileData);
-          setIsOnline(Boolean(profileData.is_online));
+          setIsOnline(nextOnline);
           setSyncError(null);
+          if (socketRef.current?.connected && prevZone !== profileData.current_zone) {
+            joinRooms(socketRef.current, profileData, zonesRef.current);
+          }
         } else if (profileRes.status === 401 || profileRes.status === 403) {
           setSyncError('Session could not be verified with the rider server.');
         }
@@ -265,7 +299,7 @@ export default function RiderDashboard() {
         if (manual) setIsRefreshing(false);
       }
     },
-    [formatOrder]
+    [formatOrder, joinRooms]
   );
 
   useEffect(() => {
@@ -278,11 +312,11 @@ export default function RiderDashboard() {
       reconnection: true,
       reconnectionAttempts: Infinity,
       reconnectionDelay: 2000,
+      transports: ['websocket', 'polling'],
     });
     socketRef.current = socket;
 
-    const handleInboundBroadcast = (orderData) => {
-      if (!isOnlineRef.current) return;
+    const mergeBroadcastOrder = (orderData) => {
       const formatted = formatOrder(orderData);
       if (!formatted.id) return;
 
@@ -298,10 +332,48 @@ export default function RiderDashboard() {
       }
     };
 
+    const handleInboundBroadcast = (orderData) => {
+      if (!isOnlineRef.current || riderStatusRef.current === 'ON_DELIVERY') return;
+      mergeBroadcastOrder(orderData);
+      fetchDashboardState(false);
+    };
+
+    const handleGlobalBroadcast = (orderData) => {
+      if (!isOnlineRef.current || riderStatusRef.current === 'ON_DELIVERY') return;
+
+      const orderZoneId = orderData?.restaurant?.zone_id || orderData?.zone_id;
+      const orderZoneName = orderData?.restaurant?.zone?.name || orderData?.zone_name;
+
+      // If no zone metadata is attached or real zones haven't loaded yet, sync via backend
+      if ((!orderZoneId && !orderZoneName) || !profileRef.current?.current_zone) {
+        fetchDashboardState(false);
+        return;
+      }
+
+      const riderKeys = resolveZoneKeys(profileRef.current, zonesRef.current).map((k) =>
+        String(k).trim().toLowerCase()
+      );
+      const zoneMatches =
+        (orderZoneId && riderKeys.includes(String(orderZoneId).trim().toLowerCase())) ||
+        (orderZoneName && riderKeys.includes(String(orderZoneName).trim().toLowerCase()));
+
+      if (zoneMatches) {
+        mergeBroadcastOrder(orderData);
+        fetchDashboardState(false);
+      } else if (!hasRealZones(zonesRef.current)) {
+        // Real DB zone UUIDs not loaded yet; let backend /rider/orders verify zone match
+        fetchDashboardState(false);
+      }
+    };
+
     const handleBroadcastRemoved = (payload) => {
       const orderId = payload?.orderId || payload?.id;
       if (!orderId) return;
       setBroadcastMissions((prev) => prev.filter((o) => o.id !== orderId));
+    };
+
+    const handleRefreshEvent = () => {
+      if (mounted) fetchDashboardState(false);
     };
 
     socket.on('connect', () => {
@@ -312,16 +384,17 @@ export default function RiderDashboard() {
     });
 
     socket.on('order_broadcast', handleInboundBroadcast);
+    socket.on('order_broadcast_global', handleGlobalBroadcast);
     socket.on('broadcast_removed', handleBroadcastRemoved);
-    socket.on('claim_success', () => fetchDashboardState(false));
-    socket.on('handshake_complete', () => fetchDashboardState(false));
-    socket.on('order_revoked', () => fetchDashboardState(false));
+    socket.on('claim_success', handleRefreshEvent);
+    socket.on('handshake_complete', handleRefreshEvent);
+    socket.on('order_revoked', handleRefreshEvent);
+    socket.on('new_notification', handleRefreshEvent);
 
     const initialize = async () => {
       const result = await fetchDashboardState(false);
       if (result?.profile && mounted) {
         socket.connect();
-        joinRooms(socket, result.profile, result.zones);
       }
     };
 
@@ -336,13 +409,15 @@ export default function RiderDashboard() {
       clearInterval(interval);
       socket.off('connect');
       socket.off('order_broadcast', handleInboundBroadcast);
+      socket.off('order_broadcast_global', handleGlobalBroadcast);
       socket.off('broadcast_removed', handleBroadcastRemoved);
-      socket.off('claim_success');
-      socket.off('handshake_complete');
-      socket.off('order_revoked');
+      socket.off('claim_success', handleRefreshEvent);
+      socket.off('handshake_complete', handleRefreshEvent);
+      socket.off('order_revoked', handleRefreshEvent);
+      socket.off('new_notification', handleRefreshEvent);
       socket.disconnect();
     };
-  }, [fetchDashboardState, formatOrder, joinRooms, playChime]);
+  }, [fetchDashboardState, formatOrder, joinRooms, playChime, resolveZoneKeys]);
 
   const toggleStatus = async () => {
     if (isToggling) return;
@@ -361,9 +436,17 @@ export default function RiderDashboard() {
       const data = await res.json().catch(() => ({}));
       if (res.ok) {
         const nextOnline = Boolean(data.is_online);
+        isOnlineRef.current = nextOnline;
+        riderStatusRef.current = nextOnline ? 'AVAILABLE' : 'OFFLINE';
         setIsOnline(nextOnline);
         setRiderProfile((prev) =>
-          prev ? { ...prev, is_online: nextOnline } : prev
+          prev
+            ? {
+                ...prev,
+                is_online: nextOnline,
+                status: nextOnline ? 'AVAILABLE' : 'OFFLINE',
+              }
+            : prev
         );
 
         if (nextOnline) {
@@ -372,8 +455,11 @@ export default function RiderDashboard() {
             'Status Online'
           );
           if (socketRef.current && profileRef.current) {
-            if (!socketRef.current.connected) socketRef.current.connect();
-            joinRooms(socketRef.current, profileRef.current, zonesRef.current);
+            if (!socketRef.current.connected) {
+              socketRef.current.connect();
+            } else {
+              joinRooms(socketRef.current, profileRef.current, zonesRef.current);
+            }
           }
           await fetchDashboardState(false);
         } else {
@@ -587,7 +673,7 @@ export default function RiderDashboard() {
     riderProfile &&
     (!rawZone ||
       rawZone === 'Unassigned' ||
-      (zones.length > 0 && !matchedZone));
+      (hasRealZones(zones) && !matchedZone));
 
   return (
     <div className="max-w-[520px] mx-auto space-y-5 sm:space-y-6 pb-24 px-1 sm:px-4 font-sans">
@@ -785,9 +871,14 @@ export default function RiderDashboard() {
                     </span>
                   </div>
                   {mission.payout > 0 && (
-                    <span className="text-sm font-extrabold text-emerald-700 tabular-nums">
-                      {mission.payout.toLocaleString()} FRS
-                    </span>
+                    <div className="text-right">
+                      <span className="block text-sm font-extrabold text-emerald-700 tabular-nums">
+                        {mission.payout.toLocaleString()} FRS
+                      </span>
+                      <span className="block text-[10px] font-semibold text-slate-400">
+                        Net Earnings
+                      </span>
+                    </div>
                   )}
                 </div>
 
@@ -1006,6 +1097,40 @@ export default function RiderDashboard() {
           <p className="text-xs text-slate-400 mt-1">
             New pickup missions in {zoneLabel} will appear here automatically.
           </p>
+        </div>
+      )}
+
+      {/* PLATFORM DISPATCH SUPPORT */}
+      {(platformSettings?.support_phone || platformSettings?.support_whatsapp) && (
+        <div className="p-4 bg-white rounded-2xl border border-slate-200 flex flex-wrap items-center justify-between gap-3">
+          <div>
+            <p className="text-[10px] font-bold uppercase tracking-wider text-slate-400">
+              Dispatch Support
+            </p>
+            <p className="text-xs font-bold text-slate-900 mt-0.5">
+              {platformSettings.support_phone || 'Available via WhatsApp'}
+            </p>
+          </div>
+          <div className="flex items-center gap-2">
+            {platformSettings.support_phone && (
+              <a
+                href={`tel:${platformSettings.support_phone.replace(/\s+/g, '')}`}
+                className="px-3 py-2 rounded-xl bg-slate-100 text-slate-700 hover:bg-slate-200 text-xs font-semibold inline-flex items-center gap-1.5"
+              >
+                <Phone size={13} /> Call
+              </a>
+            )}
+            {platformSettings.support_whatsapp && (
+              <a
+                href={getWhatsAppHref(platformSettings.support_whatsapp)}
+                target="_blank"
+                rel="noreferrer"
+                className="px-3 py-2 rounded-xl bg-emerald-100 text-emerald-800 hover:bg-emerald-200 text-xs font-semibold inline-flex items-center gap-1.5"
+              >
+                <MessageCircle size={13} /> WhatsApp
+              </a>
+            )}
+          </div>
         </div>
       )}
 

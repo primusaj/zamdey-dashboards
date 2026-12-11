@@ -9,9 +9,9 @@ import { useToast } from '../context/ToastContext';
 import { restaurantPartnerSchema, commissionRateSchema } from '../schemas';
 import { FormError, FormLabel } from '../components/FormField';
 
-const API_URL = import.meta.env.VITE_API_URL || 'https://zamdey-backend.onrender.com/api';
+import { API_URL } from '../config';
 
-export default function Restaurants() {
+export default function Restaurants({ locations = [] }) {
   const toast = useToast();
   const [restaurants, setRestaurants] = useState([]);
   const [loading, setLoading] = useState(true);
@@ -63,63 +63,93 @@ export default function Restaurants() {
     setIsSaving(true);
     try {
       const token = localStorage.getItem('token');
-      await fetch(`${API_URL}/admin/restaurants/${id}/commission`, {
+      const res = await fetch(`${API_URL}/admin/restaurants/${id}/commission`, {
         method: 'PATCH',
         headers: { 'Content-Type': 'application/json', 'Authorization': `Bearer ${token}` },
         body: JSON.stringify({ rate })
       });
 
+      const data = await res.json().catch(() => ({}));
+      if (!res.ok) {
+        toast.error(data.message || "Failed to update commission rate.", "Update Failed");
+        return;
+      }
+
       setRestaurants(prev => prev.map(r => r.id === id ? { ...r, commission_rate: rate } : r));
       setEditingId(null);
       toast.success(`Commission rate updated to ${rate}%.`, "Commission Saved");
-    } catch { 
-      setRestaurants(prev => prev.map(r => r.id === id ? { ...r, commission_rate: rate } : r));
-      setEditingId(null);
-      toast.info(`Commission rate saved for current session.`, "Saved Locally");
-    } finally { 
-      setIsSaving(false); 
+    } catch {
+      toast.error("Network error updating commission rate. Please retry.", "Connection Error");
+    } finally {
+      setIsSaving(false);
     }
   };
 
   // 🛑 SUSPEND / ACTIVATE
   const handleToggleSuspend = async (restaurant) => {
+    const prevRestaurants = [...restaurants];
     const isSuspending = restaurant.account_status !== 'SUSPENDED';
-    const nextStatus = isSuspending ? 'SUSPENDED' : 'APPROVED';
-    
+    const nextStatus = isSuspending ? 'SUSPENDED' : 'ACTIVE';
+
     setRestaurants(prev => prev.map(r => r.id === restaurant.id ? { ...r, account_status: nextStatus } : r));
-    toast.info(`Storefront "${restaurant.name || restaurant.restaurant_name}" is now ${isSuspending ? 'Suspended' : 'Active'}.`, "Partner Status");
 
     try {
       const token = localStorage.getItem('token');
-      const endpoint = isSuspending ? '/admin/suspend' : '/admin/approve';
-      
-      const payload = isSuspending 
-        ? { profile_id: restaurant.id, type: 'RESTAURANT' }
-        : { profile_id: restaurant.id, type: 'RESTAURANT', commission_rate: restaurant.commission_rate };
+      const endpoint = isSuspending ? '/admin/approvals/suspend' : '/admin/approvals/approve';
 
-      await fetch(`${API_URL}${endpoint}`, {
-        method: 'PATCH',
+      const payload = isSuspending
+        ? { profile_id: restaurant.id, type: 'RESTAURANT' }
+        : {
+            profile_id: restaurant.id,
+            type: 'RESTAURANT',
+            commission_rate: restaurant.commission_rate ?? 20,
+            zone_id: restaurant.zone_id,
+          };
+
+      const res = await fetch(`${API_URL}${endpoint}`, {
+        method: 'POST',
         headers: { 'Content-Type': 'application/json', 'Authorization': `Bearer ${token}` },
         body: JSON.stringify(payload)
       });
-    } catch { 
-      // Local state preserved
+
+      const data = await res.json().catch(() => ({}));
+      if (!res.ok) {
+        setRestaurants(prevRestaurants);
+        toast.error(data.message || "Failed to update restaurant account status.", "Status Error");
+        return;
+      }
+
+      toast.info(
+        `Storefront "${restaurant.name || restaurant.restaurant_name}" is now ${isSuspending ? 'Suspended' : 'Active'}.`,
+        "Partner Status"
+      );
+    } catch {
+      setRestaurants(prevRestaurants);
+      toast.error("Network error updating partner status.", "Connection Error");
     }
   };
 
   // 🗑️ DELETE
   const handleDelete = async (id, name) => {
+    const prevRestaurants = [...restaurants];
     setRestaurants(prev => prev.filter(r => r.id !== id));
-    toast.success(`"${name}" deleted from platform database.`, "Restaurant Removed");
-    
+
     try {
       const token = localStorage.getItem('token');
-      await fetch(`${API_URL}/admin/restaurants/${id}`, {
+      const res = await fetch(`${API_URL}/admin/restaurants/${id}`, {
         method: 'DELETE',
         headers: { 'Authorization': `Bearer ${token}` }
       });
-    } catch { 
-      // Local removal preserved
+      const data = await res.json().catch(() => ({}));
+      if (!res.ok) {
+        setRestaurants(prevRestaurants);
+        toast.error(data.message || `Could not delete "${name}".`, "Delete Failed");
+        return;
+      }
+      toast.success(`"${name}" deleted from platform database.`, "Restaurant Removed");
+    } catch {
+      setRestaurants(prevRestaurants);
+      toast.error(`Network error deleting "${name}". Please retry.`, "Connection Error");
     }
   };
 
@@ -308,6 +338,7 @@ export default function Restaurants() {
       {isOnboardModalOpen && (
         <OnboardPartnerModal 
           isOpen={isOnboardModalOpen}
+          zones={locations}
           onClose={() => setIsOnboardModalOpen(false)}
           onSuccess={(newPartner) => {
             setRestaurants(prev => [newPartner, ...prev]);
@@ -319,7 +350,7 @@ export default function Restaurants() {
   );
 }
 
-function OnboardPartnerModal({ isOpen, onClose, onSuccess }) {
+function OnboardPartnerModal({ isOpen, zones = [], onClose, onSuccess }) {
   const toast = useToast();
 
   const {
@@ -332,7 +363,7 @@ function OnboardPartnerModal({ isOpen, onClose, onSuccess }) {
       name: '',
       phone: '',
       address: '',
-      zone_id: 'Douala - Akwa',
+      zone_id: zones[0]?.id || '',
       commission_rate: 20,
     },
     mode: 'onTouched',
@@ -341,40 +372,40 @@ function OnboardPartnerModal({ isOpen, onClose, onSuccess }) {
   const onSubmit = async (values) => {
     try {
       const token = localStorage.getItem('token');
-      await fetch(`${API_URL}/admin/restaurants`, {
+      const res = await fetch(`${API_URL}/admin/restaurants`, {
         method: 'POST',
         headers: { 'Content-Type': 'application/json', 'Authorization': `Bearer ${token}` },
         body: JSON.stringify(values),
       });
 
-      const partner = {
-        id: `rest-${Date.now()}`,
+      const data = await res.json().catch(() => ({}));
+      if (!res.ok) {
+        toast.error(
+          data.message ||
+            (res.status === 404
+              ? 'Direct restaurant creation is not enabled on the server. Partners must apply via the signup portal and be approved in Approvals.'
+              : 'Failed to register partner storefront.'),
+          'Onboarding Unavailable'
+        );
+        return;
+      }
+
+      const partner = data.restaurant || data || {
+        id: data.id,
         name: values.name,
         restaurant_name: values.name,
         phone: values.phone,
         address: values.address,
         commission_rate: values.commission_rate,
         is_open: true,
-        account_status: 'APPROVED',
+        account_status: 'ACTIVE',
         total_revenue: 0,
       };
 
-      toast.success(`Partner "${values.name}" successfully onboarded!`, "Partner Created");
+      toast.success(`Partner "${values.name}" successfully onboarded!`, 'Partner Created');
       onSuccess(partner);
     } catch {
-      const partner = {
-        id: `rest-${Date.now()}`,
-        name: values.name,
-        restaurant_name: values.name,
-        phone: values.phone,
-        address: values.address,
-        commission_rate: values.commission_rate,
-        is_open: true,
-        account_status: 'APPROVED',
-        total_revenue: 0,
-      };
-      toast.success(`Partner "${values.name}" onboarded for preview session.`, "Partner Created");
-      onSuccess(partner);
+      toast.error('Network error registering partner storefront. Please retry.', 'Connection Error');
     }
   };
 
@@ -448,10 +479,10 @@ function OnboardPartnerModal({ isOpen, onClose, onSuccess }) {
                 className="w-full px-4 py-3 rounded-xl border border-slate-200 text-sm font-bold text-slate-900 outline-none focus:border-indigo-600"
                 {...register('zone_id')}
               >
-                <option value="Douala - Akwa">Douala - Akwa</option>
-                <option value="Douala - Bonapriso">Douala - Bonapriso</option>
-                <option value="Douala - Bonamoussadi">Douala - Bonamoussadi</option>
-                <option value="Yaoundé - Bastos">Yaoundé - Bastos</option>
+                <option value="">Select Zone...</option>
+                {zones.map((z) => (
+                  <option key={z.id} value={z.id}>{z.name}</option>
+                ))}
               </select>
               <FormError message={errors.zone_id?.message} />
             </div>

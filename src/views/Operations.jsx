@@ -1,25 +1,18 @@
-import React, { useState, useEffect } from 'react';
+import React, { useState, useEffect, useCallback } from 'react';
 import { 
   Package, Bike, MapPin, Timer, RefreshCw, 
-  AlertTriangle, Radar, AlertOctagon, UserX, UserCheck
+  Radar, AlertOctagon, UserX, UserCheck
 } from 'lucide-react';
+import { io } from 'socket.io-client';
 import { useToast } from '../context/ToastContext';
+import { API_URL, BASE_URL } from '../config';
 
-const API_URL = import.meta.env.VITE_API_URL || 'https://zamdey-backend.onrender.com/api';
-
-export default function Operations() {
+export default function Operations({ locations = [] }) {
   const toast = useToast();
   const [orders, setOrders] = useState([]);
   const [loading, setLoading] = useState(true);
 
-  // 1. SYNC DATA (Auto-Polls every 5 seconds)
-  useEffect(() => {
-    fetchOperationsData();
-    const interval = setInterval(fetchOperationsData, 5000); 
-    return () => clearInterval(interval);
-  }, []);
-
-  const fetchOperationsData = async () => {
+  const fetchOperationsData = useCallback(async () => {
     try {
       const token = localStorage.getItem('token');
       const ordersRes = await fetch(`${API_URL}/admin/orders`, { 
@@ -29,9 +22,9 @@ export default function Operations() {
       if (ordersRes.ok) {
         const ordersData = await ordersRes.json();
         if (Array.isArray(ordersData)) {
-            // 🛡️ Filter for the two FleetPulse operational states
+            // 🛡️ Filter for operational dispatch states
             setOrders(ordersData.filter(o => 
-              ['READY_FOR_PICKUP', 'ACCEPTED'].includes(o.status)
+              ['READY_FOR_PICKUP', 'ACCEPTED', 'RIDER_ASSIGNED'].includes(o.status)
             ));
         }
       }
@@ -39,23 +32,72 @@ export default function Operations() {
     } catch (error) {
       console.error("Sync Error:", error);
     }
-  };
+  }, []);
+
+  // 1. SYNC DATA (Real-time Socket.IO + 5s polling fallback)
+  useEffect(() => {
+    fetchOperationsData();
+    const interval = setInterval(fetchOperationsData, 5000);
+
+    const token = localStorage.getItem('token');
+    const socket = io(BASE_URL, {
+      auth: token ? { token } : undefined,
+      reconnection: true,
+      reconnectionAttempts: Infinity,
+      reconnectionDelay: 2000,
+      transports: ['websocket', 'polling'],
+    });
+
+    const joinZones = () => {
+      (locations || []).forEach((z) => {
+        if (z?.id) socket.emit('join_zone_room', String(z.id));
+        if (z?.name) socket.emit('join_zone_room', String(z.name));
+      });
+    };
+
+    socket.on('connect', joinZones);
+    if (socket.connected) joinZones();
+
+    socket.on('order_broadcast', fetchOperationsData);
+    socket.on('order_broadcast_global', fetchOperationsData);
+    socket.on('broadcast_removed', fetchOperationsData);
+    socket.on('handshake_complete', fetchOperationsData);
+    socket.on('order_revoked', fetchOperationsData);
+
+    return () => {
+      clearInterval(interval);
+      socket.off('connect', joinZones);
+      socket.off('order_broadcast', fetchOperationsData);
+      socket.off('order_broadcast_global', fetchOperationsData);
+      socket.off('broadcast_removed', fetchOperationsData);
+      socket.off('handshake_complete', fetchOperationsData);
+      socket.off('order_revoked', fetchOperationsData);
+      socket.disconnect();
+    };
+  }, [fetchOperationsData, locations]);
 
   // 2. THE SLA FAIL-SAFE (Admin Override)
   const handleForceUnassign = async (orderId, riderName) => {
-      // Optimistic UI Update: Flip it back to broadcasting
+      const prevOrders = [...orders];
       setOrders(prev => prev.map(o => o.id === orderId ? { ...o, status: 'READY_FOR_PICKUP', rider: null } : o));
-      toast.warning(`Order stripped from ${riderName}. Broadcasted back to zone channels.`, "Rider Reassigned");
 
       try {
           const token = localStorage.getItem('token');
-          await fetch(`${API_URL}/orders/${orderId}/override`, {
+          const res = await fetch(`${API_URL}/orders/${orderId}/override`, {
               method: 'POST',
               headers: { 'Authorization': `Bearer ${token}` }
           });
+          const data = await res.json().catch(() => ({}));
+          if (!res.ok) {
+              setOrders(prevOrders);
+              toast.error(data.message || 'Failed to override rider assignment.', 'Override Failed');
+              return;
+          }
+          toast.warning(`Order stripped from ${riderName}. Broadcasted back to zone channels.`, "Rider Reassigned");
           fetchOperationsData();
-      } catch (error) {
-          // Keep optimistic change in session
+      } catch {
+          setOrders(prevOrders);
+          toast.error('Network error overriding rider assignment.', 'Connection Error');
       }
   };
 
@@ -63,7 +105,7 @@ export default function Operations() {
   const getWaitTime = (dateStr) => Math.floor((Date.now() - new Date(dateStr)) / 60000);
   
   const broadcastingOrders = orders.filter(o => o.status === 'READY_FOR_PICKUP');
-  const claimedOrders = orders.filter(o => o.status === 'ACCEPTED');
+  const claimedOrders = orders.filter(o => ['ACCEPTED', 'RIDER_ASSIGNED'].includes(o.status));
 
   return (
     <div className="flex flex-col lg:flex-row gap-6 font-sans text-slate-800 min-h-[calc(100vh-160px)] lg:h-[calc(100vh-140px)]">

@@ -1,12 +1,10 @@
 import React, { useState, useRef, useEffect } from 'react';
 import { 
   Bell, ChevronDown, Shield, LogOut, 
-  User, Store, Bike, CreditCard, X, Menu 
+  User, Store, Bike, CreditCard, X, Menu, Phone, MessageCircle 
 } from 'lucide-react';
 import { io } from 'socket.io-client';
-
-const API_URL = import.meta.env.VITE_API_URL || 'https://zamdey-backend.onrender.com/api';
-const BASE_URL = API_URL.replace('/api', '');
+import { API_URL, BASE_URL, getWhatsAppHref } from '../config';
 
 // 🎧 GLOBAL LOUD AUDIO ENGINE (No MP3 files needed!)
 let globalAudioCtx = null;
@@ -38,7 +36,7 @@ const initGlobalAudio = () => {
   }
 };
 
-export default function Header({ activeView, userRole, identity, onLogout, onToggleMobileMenu, mobileMenuOpen }) {
+export default function Header({ activeView, userRole, identity, onLogout, platformSettings, onToggleMobileMenu, mobileMenuOpen }) {
   const [isProfileOpen, setIsProfileOpen] = useState(false);
   const [isNotificationsOpen, setIsNotificationsOpen] = useState(false);
   const profileRef = useRef(null);
@@ -150,21 +148,31 @@ export default function Header({ activeView, userRole, identity, onLogout, onTog
     }
     
     if (token && user) {
-        socketRef.current = io(BASE_URL, { auth: { token } });
+        const socket = io(BASE_URL, {
+          auth: { token },
+          reconnection: true,
+          reconnectionAttempts: Infinity,
+          reconnectionDelay: 2000,
+          transports: ['websocket', 'polling'],
+        });
+        socketRef.current = socket;
 
-        // 1. Join User ID Room (For generic notifications)
-        let dbRole = userRole;
-        if (userRole === 'vendor') dbRole = 'restaurant';
-        socketRef.current.emit('join_profile_room', { role: dbRole, profileId: user.id });
+        const joinRooms = () => {
+          let dbRole = userRole;
+          if (userRole === 'vendor') dbRole = 'restaurant';
+          socket.emit('join_profile_room', { role: dbRole, profileId: user.id });
 
-        // 🚨 2. FUNDAMENTAL FIX: Vendor MUST join their PROFILE ID Room for Kitchen Wakeup
-        if (userRole === 'vendor' && user.profile_id) {
-            socketRef.current.emit('join_profile_room', { role: 'restaurant', profileId: user.profile_id });
-            socketRef.current.emit('join_vendor_room', user.profile_id); // Legacy fallback
-        }
+          if (userRole === 'vendor' && user.profile_id) {
+            socket.emit('join_profile_room', { role: 'restaurant', profileId: user.profile_id });
+            socket.emit('join_vendor_room', user.profile_id);
+          }
+        };
+
+        socket.on('connect', joinRooms);
+        if (socket.connected) joinRooms();
 
         // 🎧 Listen for standard notifications
-        socketRef.current.on('new_notification', (newNotif) => {
+        socket.on('new_notification', (newNotif) => {
             console.log("🔔 Socket: New Notification Received!");
             setNotifications(prev => [newNotif, ...prev]);
             setUnreadCount(prev => prev + 1);
@@ -172,7 +180,7 @@ export default function Header({ activeView, userRole, identity, onLogout, onTog
         });
 
         // 🎧 Listen for explicit Kitchen Wake Up calls (from PawaPay)
-        socketRef.current.on('kitchen_wake_up', (data) => {
+        socket.on('kitchen_wake_up', (data) => {
             console.log("🚨 Socket: KITCHEN WAKE UP!", data);
             playLoudAlarm();
             
@@ -189,7 +197,7 @@ export default function Header({ activeView, userRole, identity, onLogout, onTog
         });
 
         // 🎧 Listen for Zone Broadcasts (Admin/Rider overlapping)
-        socketRef.current.on('order_broadcast', () => {
+        socket.on('order_broadcast', () => {
             playLoudAlarm();
         });
     }
@@ -381,12 +389,39 @@ export default function Header({ activeView, userRole, identity, onLogout, onTog
                      </div>
 
                      {userRole !== 'admin' && (
-                        <div className="flex items-center justify-between p-3 bg-slate-50 rounded-xl border border-slate-100">
-                           <span className="text-[10px] font-bold text-slate-500 uppercase flex items-center gap-2">
-                              <CreditCard size={12} /> Wallet
-                           </span>
-                           <span className="text-xs font-black text-emerald-600">Active</span>
-                        </div>
+                        <>
+                          <div className="flex items-center justify-between p-3 bg-slate-50 rounded-xl border border-slate-100">
+                             <span className="text-[10px] font-bold text-slate-500 uppercase flex items-center gap-2">
+                                <CreditCard size={12} /> Wallet
+                             </span>
+                             <span className="text-xs font-black text-emerald-600">Active</span>
+                          </div>
+                          {(platformSettings?.support_phone || platformSettings?.support_whatsapp) && (
+                            <div className="p-3 bg-slate-50 rounded-xl border border-slate-100 space-y-2">
+                              <p className="text-[9px] font-black text-slate-400 uppercase tracking-widest">Platform Support</p>
+                              {platformSettings?.support_phone && (
+                                <a
+                                  href={`tel:${platformSettings.support_phone.replace(/\s+/g, '')}`}
+                                  className="flex items-center gap-2 text-xs font-bold text-slate-800 hover:text-indigo-600 transition-colors"
+                                >
+                                  <Phone size={12} className="text-indigo-600 shrink-0" />
+                                  <span className="truncate">{platformSettings.support_phone}</span>
+                                </a>
+                              )}
+                              {platformSettings?.support_whatsapp && (
+                                <a
+                                  href={getWhatsAppHref(platformSettings.support_whatsapp)}
+                                  target="_blank"
+                                  rel="noreferrer"
+                                  className="flex items-center gap-2 text-[11px] font-bold text-emerald-700 hover:text-emerald-800 transition-colors"
+                                >
+                                  <MessageCircle size={12} className="shrink-0" />
+                                  <span>WhatsApp Dispatch</span>
+                                </a>
+                              )}
+                            </div>
+                          )}
+                        </>
                      )}
                   </div>
                </div>

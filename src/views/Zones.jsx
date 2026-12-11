@@ -39,19 +39,17 @@ export default function Zones({ locations = [], setLocations }) {
       if (Array.isArray(data) && data.length > 0) {
         const formatted = data.map(z => ({
           ...z,
-          status: z.is_active === false ? 'Inactive' : 'Active', 
+          status: z.is_active === false ? 'Inactive' : 'Active',
           risk: z.risk || 'Low'
         }));
         setLocations(formatted);
-      } else if (!locations || locations.length === 0) {
+      } else {
         setLocations(DEFAULT_ZONES);
       }
     } catch {
-      if (!locations || locations.length === 0) {
-        setLocations(DEFAULT_ZONES);
-      }
+      setLocations(prev => (prev && prev.length > 0 ? prev : DEFAULT_ZONES));
     }
-  }, [locations, setLocations]);
+  }, [setLocations]);
 
   useEffect(() => {
     fetchZones();
@@ -62,6 +60,7 @@ export default function Zones({ locations = [], setLocations }) {
     setLoading(true);
 
     try {
+      const token = localStorage.getItem('token');
       const payload = {
         name: formData.name.trim(),
         base_price: Number(formData.base_price),
@@ -70,45 +69,24 @@ export default function Zones({ locations = [], setLocations }) {
 
       const res = await fetch(`${API_URL}/zones`, {
         method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
+        headers: {
+          'Content-Type': 'application/json',
+          ...(token ? { Authorization: `Bearer ${token}` } : {}),
+        },
         body: JSON.stringify(payload),
       });
 
+      const err = await res.json().catch(() => ({}));
       if (res.ok) {
-        await fetchZones(); 
+        await fetchZones();
         setIsModalOpen(false);
         reset();
         toast.success(`Territory "${formData.name}" successfully deployed at ${formData.base_price.toLocaleString()} XAF base fee.`, 'Zone Deployed');
       } else {
-        const err = await res.json().catch(() => ({}));
-        // Fallback optimistic addition if server is in demo/stub mode
-        const newLocalZone = {
-          id: `zone-${Date.now()}`,
-          name: formData.name,
-          base_price: Number(formData.base_price),
-          risk: formData.risk,
-          is_active: true,
-          status: 'Active',
-        };
-        setLocations(prev => [newLocalZone, ...prev]);
-        setIsModalOpen(false);
-        reset();
-        toast.info(err.error || `Added zone "${formData.name}" in local territory session.`, 'Territory Configured');
+        toast.error(err.message || err.error || `Failed to create zone "${formData.name}".`, 'Zone Creation Failed');
       }
     } catch {
-      // Local fallback
-      const newLocalZone = {
-        id: `zone-${Date.now()}`,
-        name: formData.name,
-        base_price: Number(formData.base_price),
-        risk: formData.risk,
-        is_active: true,
-        status: 'Active',
-      };
-      setLocations(prev => [newLocalZone, ...prev]);
-      setIsModalOpen(false);
-      reset();
-      toast.info(`Configured "${formData.name}" locally in offline mode.`, 'Offline Addition');
+      toast.error(`Network error creating zone "${formData.name}". Please retry.`, 'Connection Error');
     } finally {
       setLoading(false);
     }
@@ -116,20 +94,31 @@ export default function Zones({ locations = [], setLocations }) {
 
   // 🗑️ 3. DELETE ZONE
   const deleteZone = async (id, zoneName) => {
-    // Optimistic Update
-    setLocations(locations.filter(l => l.id !== id));
+    const prevLocations = [...locations];
+    setLocations(prev => prev.filter(l => l.id !== id));
 
     try {
-      const res = await fetch(`${API_URL}/zones/${id}`, { method: 'DELETE' });
-      
+      const token = localStorage.getItem('token');
+      const res = await fetch(`${API_URL}/zones/${id}`, {
+        method: 'DELETE',
+        headers: token ? { Authorization: `Bearer ${token}` } : undefined,
+      });
+
+      const data = await res.json().catch(() => ({}));
       if (!res.ok) {
-        // If server failed, keep local change in preview or revert if conflict
-        toast.warning(`Zone "${zoneName}" removed from current session view.`, 'Zone Decommissioned');
+        setLocations(prevLocations);
+        toast.error(
+          data.message || (res.status === 404
+            ? `Zone deletion route is not enabled on the backend server.`
+            : `Failed to decommission zone "${zoneName}".`),
+          'Decommission Failed'
+        );
       } else {
         toast.success(`Zone "${zoneName}" successfully decommissioned.`, 'Decommission Complete');
       }
     } catch {
-      toast.info(`Zone "${zoneName}" removed from current session.`, 'Removed Locally');
+      setLocations(prevLocations);
+      toast.error(`Network error removing zone "${zoneName}".`, 'Connection Error');
     }
   };
 

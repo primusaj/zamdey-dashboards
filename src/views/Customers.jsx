@@ -1,9 +1,11 @@
 import React, { useState, useEffect } from 'react';
 import { Search, History, ShieldCheck, X, ShoppingBag, User, Loader2, Phone } from 'lucide-react';
 
-const API_URL = import.meta.env.VITE_API_URL || 'https://zamdey-backend.onrender.com/api';
+import { API_URL } from '../config';
+import { useToast } from '../context/ToastContext';
 
 export default function Customers() {
+  const toast = useToast();
   const [searchTerm, setSearchTerm] = useState("");
   const [selectedCustomer, setSelectedCustomer] = useState(null);
   const [customers, setCustomers] = useState([]);
@@ -17,8 +19,10 @@ export default function Customers() {
         const res = await fetch(`${API_URL}/admin/customers`, {
           headers: { 'Authorization': `Bearer ${token}` }
         });
-        const data = await res.json();
-        if (Array.isArray(data)) setCustomers(data);
+        if (res.ok) {
+          const data = await res.json();
+          if (Array.isArray(data)) setCustomers(data);
+        }
       } catch (error) {
         console.warn("Customer fetch warning:", error);
       } finally {
@@ -29,9 +33,9 @@ export default function Customers() {
   }, []);
 
   // 🔍 FILTERING
-  const filteredCustomers = customers.filter(c => 
-    c.name.toLowerCase().includes(searchTerm.toLowerCase()) || 
-    c.phone.includes(searchTerm)
+  const filteredCustomers = customers.filter(c =>
+    (c.name || '').toLowerCase().includes(searchTerm.toLowerCase()) ||
+    (c.phone || '').includes(searchTerm)
   );
 
   if (loading) return <div className="p-20 text-center"><Loader2 className="animate-spin mx-auto text-slate-400" /></div>;
@@ -78,18 +82,18 @@ export default function Customers() {
                       <User size={18} />
                     </div>
                     <div className="min-w-0">
-                      <p className="font-black text-slate-900 uppercase text-sm truncate">{customer.name}</p>
+                      <p className="font-black text-slate-900 uppercase text-sm truncate">{customer.name || 'Customer'}</p>
                       <p className="text-[10px] font-bold text-slate-400 font-mono tracking-tighter flex items-center gap-1 mt-0.5 truncate">
-                        <Phone size={10} className="shrink-0"/> {customer.phone}
+                        <Phone size={10} className="shrink-0"/> {customer.phone || 'N/A'}
                       </p>
                     </div>
                   </div>
                 </td>
                 <td className="px-4 sm:px-6 py-4 sm:py-5 whitespace-nowrap">
                   <div className="flex items-center gap-2">
-                    <span className="font-black text-slate-900">{customer.ltv.toLocaleString()} XAF</span>
+                    <span className="font-black text-slate-900">{(customer.ltv || 0).toLocaleString()} XAF</span>
                     <span className="text-[9px] font-black text-indigo-600 bg-indigo-50 px-1.5 rounded uppercase">
-                       {customer.orders} Orders
+                       {customer.orders || 0} Orders
                     </span>
                   </div>
                 </td>
@@ -97,22 +101,23 @@ export default function Customers() {
                   <span className={`px-3 py-1 rounded text-[9px] font-black uppercase tracking-widest border ${
                     customer.status === 'Active' ? 'bg-emerald-50 text-emerald-600 border-emerald-100' : 'bg-rose-50 text-rose-600 border-rose-100'
                   }`}>
-                    {customer.status}
+                    {customer.status || 'Active'}
                   </span>
                 </td>
                 <td className="px-4 sm:px-6 py-4 sm:py-5 text-right space-x-1 whitespace-nowrap">
                   <button 
                     onClick={() => setSelectedCustomer(customer)}
-                    className="p-2 text-slate-400 hover:text-indigo-600 hover:bg-white rounded-md transition-all border border-transparent hover:border-slate-200"
+                    className="p-2 text-slate-400 hover:text-indigo-600 hover:bg-white rounded-md transition-all border border-transparent hover:border-slate-200 cursor-pointer"
                     title="View Order History"
                   >
                     <History size={16} />
                   </button>
                   <button 
-                    className={`p-2 rounded-md transition-all border border-transparent ${
-                      customer.status === 'Active' ? 'text-slate-400 hover:text-rose-600 hover:border-rose-100' : 'text-emerald-600 border-emerald-100'
+                    onClick={() => toast.info(`${customer.name || 'Customer'} account is ${customer.status || 'Active'}.`, 'Customer Verification')}
+                    className={`p-2 rounded-md transition-all border border-transparent cursor-pointer ${
+                      customer.status === 'Active' ? 'text-emerald-600 hover:bg-emerald-50' : 'text-rose-500 hover:bg-rose-50'
                     }`}
-                    title="Suspend/Verify Account"
+                    title="Verification Status"
                   >
                     <ShieldCheck size={16} />
                   </button>

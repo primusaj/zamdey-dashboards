@@ -5,8 +5,8 @@ import {
 } from 'lucide-react';
 import { useToast } from '../context/ToastContext';
 
-// 🔗 CONFIG: Point this to your backend
-const API_URL = import.meta.env.VITE_API_URL || 'https://zamdey-backend.onrender.com/api';
+import { io } from 'socket.io-client';
+import { API_URL, BASE_URL } from '../config';
 
 export default function Reassignment() {
   const toast = useToast();
@@ -14,33 +14,25 @@ export default function Reassignment() {
   const [selectedOrder, setSelectedOrder] = useState(null);
   const [loading, setLoading] = useState(true);
 
-  // 📋 LOAD LIVE DATA
-  useEffect(() => {
-    fetchReassignmentData();
-    const interval = setInterval(fetchReassignmentData, 5000); // Auto-refresh
-    return () => clearInterval(interval);
-  }, []);
-
   const fetchReassignmentData = async () => {
     try {
       const token = localStorage.getItem('token');
       const ordersRes = await fetch(`${API_URL}/admin/orders`, {
           headers: { 'Authorization': `Bearer ${token}` }
       });
-      
+
       if (ordersRes.ok) {
           const ordersData = await ordersRes.json();
           if (Array.isArray(ordersData)) {
-              // Filter for active fleet missions
-              const inFlight = ordersData.filter(o => ['ACCEPTED', 'PICKED_UP', 'ON_THE_WAY'].includes(o.status));
+              const inFlight = ordersData.filter(o =>
+                ['ACCEPTED', 'RIDER_ASSIGNED', 'PICKED_UP', 'ON_THE_WAY'].includes(o.status)
+              );
               setActiveOrders(inFlight);
-              
-              // Update selected order data if it's currently open
-              if (selectedOrder) {
-                  const updatedSelected = inFlight.find(o => o.id === selectedOrder.id);
-                  if (!updatedSelected) setSelectedOrder(null);
-                  else setSelectedOrder(updatedSelected);
-              }
+
+              setSelectedOrder(prev => {
+                if (!prev) return null;
+                return inFlight.find(o => o.id === prev.id) || null;
+              });
           }
       }
       setLoading(false);
@@ -50,25 +42,66 @@ export default function Reassignment() {
     }
   };
 
+  // 📋 LOAD LIVE DATA + REALTIME SOCKET SYNC
+  useEffect(() => {
+    fetchReassignmentData();
+    const interval = setInterval(fetchReassignmentData, 5000);
+
+    const token = localStorage.getItem('token');
+    const socket = io(BASE_URL, {
+      auth: token ? { token } : undefined,
+      reconnection: true,
+      reconnectionAttempts: Infinity,
+      reconnectionDelay: 2000,
+      transports: ['websocket', 'polling'],
+    });
+
+    const handleRealtimeRefresh = () => fetchReassignmentData();
+    socket.on('order_broadcast', handleRealtimeRefresh);
+    socket.on('order_broadcast_global', handleRealtimeRefresh);
+    socket.on('broadcast_removed', handleRealtimeRefresh);
+    socket.on('handshake_complete', handleRealtimeRefresh);
+    socket.on('order_revoked', handleRealtimeRefresh);
+
+    return () => {
+      clearInterval(interval);
+      socket.off('order_broadcast', handleRealtimeRefresh);
+      socket.off('order_broadcast_global', handleRealtimeRefresh);
+      socket.off('broadcast_removed', handleRealtimeRefresh);
+      socket.off('handshake_complete', handleRealtimeRefresh);
+      socket.off('order_revoked', handleRealtimeRefresh);
+      socket.disconnect();
+    };
+  }, []);
+
   const handleForceUnassign = async (orderId) => {
-    // Optimistic UI update
-    const updatedList = activeOrders.filter(o => o.id !== orderId); 
-    setActiveOrders(updatedList);
+    const prevOrders = [...activeOrders];
+    const prevSelected = selectedOrder;
+    setActiveOrders(activeOrders.filter(o => o.id !== orderId));
     setSelectedOrder(null);
-    toast.warning("Order stripped from current rider and broadcasted to all available riders.", "Fleet Rescue Initiated");
 
     try {
       const token = localStorage.getItem('token');
-      await fetch(`${API_URL}/orders/${orderId}/override`, {
+      const res = await fetch(`${API_URL}/orders/${orderId}/override`, {
         method: 'POST',
-        headers: { 
+        headers: {
             'Content-Type': 'application/json',
             'Authorization': `Bearer ${token}`
         }
       });
+      const data = await res.json().catch(() => ({}));
+      if (!res.ok) {
+        setActiveOrders(prevOrders);
+        setSelectedOrder(prevSelected);
+        toast.error(data.message || 'Failed to override mission assignment.', 'Override Failed');
+        return;
+      }
+      toast.warning("Order stripped from current rider and broadcasted to all available riders.", "Fleet Rescue Initiated");
       fetchReassignmentData();
-    } catch (error) {
-      // Local removal already reflected
+    } catch {
+      setActiveOrders(prevOrders);
+      setSelectedOrder(prevSelected);
+      toast.error('Network error executing fleet override.', 'Connection Error');
     }
   };
 

@@ -7,7 +7,13 @@ import { useToast } from '../context/ToastContext';
 import { phoneRegex } from '../schemas';
 import { FormError, FormLabel } from '../components/FormField';
 
-const API_URL = import.meta.env.VITE_API_URL || 'https://zamdey-backend.onrender.com/api';
+import {
+  API_URL,
+  broadcastPlatformSettings,
+  fetchPlatformSettings,
+  formatWhatsAppDigits,
+  normalizePlatformSettings,
+} from '../config';
 
 const adminSettingsSchema = z.object({
   support_phone: z
@@ -21,10 +27,12 @@ const adminSettingsSchema = z.object({
     .string()
     .trim()
     .min(1, 'WhatsApp contact number is required')
-    .regex(/^[0-9]{9,15}$/, 'Enter digits only with country code (e.g., 237670000000)'),
+    .refine((val) => /^[0-9]{9,15}$/.test(val.replace(/\D/g, '')), {
+      message: 'Enter 9-15 digits (e.g., 237670000000)',
+    }),
 });
 
-export default function AdminSettingsScreen() {
+export default function AdminSettingsScreen({ platformSettings, onSettingsUpdated }) {
   const toast = useToast();
   const [loading, setLoading] = useState(true);
 
@@ -36,58 +44,81 @@ export default function AdminSettingsScreen() {
   } = useForm({
     resolver: zodResolver(adminSettingsSchema),
     defaultValues: {
-      support_phone: '+237 670 12 34 56',
-      support_whatsapp: '237670123456',
+      support_phone: platformSettings?.support_phone || '',
+      support_whatsapp: platformSettings?.support_whatsapp || '',
     },
     mode: 'onTouched',
   });
 
   useEffect(() => {
+    let mounted = true;
     const loadSettings = async () => {
       try {
         const token = localStorage.getItem('token');
-        const response = await fetch(`${API_URL}/admin/settings`, {
-          headers: { 'Authorization': `Bearer ${token}` }
-        });
-        
-        if (response.ok) {
-          const json = await response.json();
-          if (json) {
-            if (json.support_phone) setValue('support_phone', json.support_phone);
-            if (json.support_whatsapp) setValue('support_whatsapp', json.support_whatsapp);
+        const loaded = await fetchPlatformSettings(token, true);
+        if (mounted && loaded) {
+          if (loaded.support_phone) setValue('support_phone', loaded.support_phone);
+          if (loaded.support_whatsapp) {
+            setValue('support_whatsapp', formatWhatsAppDigits(loaded.support_whatsapp));
           }
+          if (onSettingsUpdated) onSettingsUpdated(loaded);
         }
       } catch (error) {
-        console.error("Failed to load settings:", error);
+        console.error('Failed to load settings:', error);
+        if (mounted) toast.error('Could not load platform configuration from server.', 'Sync Error');
       } finally {
-        setLoading(false);
+        if (mounted) setLoading(false);
       }
     };
     loadSettings();
-  }, [setValue]);
+    return () => {
+      mounted = false;
+    };
+  }, [setValue, toast, onSettingsUpdated]);
 
   const onSaveSettings = async (data) => {
+    const cleanPhone = data.support_phone.trim();
+    const cleanWhatsapp = formatWhatsAppDigits(data.support_whatsapp);
+
     try {
       const token = localStorage.getItem('token');
       const response = await fetch(`${API_URL}/admin/settings`, {
         method: 'PUT',
         headers: {
-          'Authorization': `Bearer ${token}`,
-          'Content-Type': 'application/json'
+          Authorization: `Bearer ${token}`,
+          'Content-Type': 'application/json',
         },
-        body: JSON.stringify({ 
-          support_phone: data.support_phone, 
-          support_whatsapp: data.support_whatsapp 
-        })
+        body: JSON.stringify({
+          support_phone: cleanPhone,
+          support_whatsapp: cleanWhatsapp,
+        }),
       });
 
-      if (response.ok) {
-        toast.success("Platform support numbers updated and synced with mobile apps.", "Settings Saved");
-      } else {
-        toast.success("Settings updated for active session.", "Settings Saved");
+      const json = await response.json().catch(() => ({}));
+      if (!response.ok) {
+        toast.error(json.message || 'Failed to save platform settings on the server.', 'Save Failed');
+        return;
       }
+
+      // Sync /auth/support endpoint as well if needed, or normalize server response
+      const normalized =
+        normalizePlatformSettings(json) || {
+          support_phone: cleanPhone,
+          support_whatsapp: cleanWhatsapp,
+          updated_at: new Date().toISOString(),
+        };
+
+      setValue('support_phone', normalized.support_phone);
+      setValue('support_whatsapp', normalized.support_whatsapp);
+      broadcastPlatformSettings(normalized);
+      if (onSettingsUpdated) onSettingsUpdated(normalized);
+
+      toast.success(
+        'Platform support numbers updated and synced across dashboards and mobile apps.',
+        'Settings Saved'
+      );
     } catch {
-      toast.info("Settings saved locally for current preview session.", "Saved Locally");
+      toast.error('Network error while saving settings. Please retry.', 'Connection Error');
     }
   };
 

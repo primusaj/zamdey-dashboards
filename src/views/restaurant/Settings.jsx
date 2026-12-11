@@ -5,14 +5,13 @@ import { z } from 'zod';
 import { 
   Store, MapPin, Phone, Save, Power, 
   ShieldCheck, Loader2, Clock, 
-  Tag, AlignLeft, Camera, UploadCloud, Info
+  Tag, AlignLeft, Camera, UploadCloud, Wallet 
 } from 'lucide-react';
 import { useToast } from '../../context/ToastContext';
-import { phoneRegex } from '../../schemas';
+import { momoNumberRegex, phoneRegex } from '../../schemas';
 import { FormError, FormLabel } from '../../components/FormField';
 
-const BASE_URL = import.meta.env.VITE_API_URL?.replace('/api', '') || 'https://zamdey-backend.onrender.com';
-const API_URL = import.meta.env.VITE_API_URL || `${BASE_URL}/api`;
+import { API_URL, BASE_URL } from '../../config';
 
 const restaurantStoreSchema = z.object({
   slogan: z.string().trim().max(100, 'Slogan cannot exceed 100 characters').optional().or(z.literal('')),
@@ -38,6 +37,45 @@ const restaurantStoreSchema = z.object({
     .coerce
     .number({ invalid_type_error: 'Minimum order must be a valid number' })
     .min(0, 'Minimum order cannot be negative'),
+  momo_provider: z.enum(['MTN', 'ORANGE', '']).optional().default(''),
+  momo_number: z
+    .string()
+    .trim()
+    .optional()
+    .or(z.literal(''))
+    .refine((val) => !val || momoNumberRegex.test(val.replace(/\s+/g, '')), {
+      message: 'Enter a valid 9-digit Mobile Money number (e.g. 670 123 456)',
+    }),
+  momo_account_name: z
+    .string()
+    .trim()
+    .max(80, 'Account holder name cannot exceed 80 characters')
+    .optional()
+    .or(z.literal('')),
+}).superRefine((val, ctx) => {
+  const hasAnyMoMo = Boolean(val.momo_number || val.momo_account_name);
+  if (!hasAnyMoMo) return;
+  if (!val.momo_provider) {
+    ctx.addIssue({
+      code: z.ZodIssueCode.custom,
+      message: 'Select MTN or Orange Money as your payout provider',
+      path: ['momo_provider'],
+    });
+  }
+  if (!val.momo_number) {
+    ctx.addIssue({
+      code: z.ZodIssueCode.custom,
+      message: 'Enter your 9-digit Mobile Money payout number',
+      path: ['momo_number'],
+    });
+  }
+  if (!val.momo_account_name || val.momo_account_name.trim().length < 3) {
+    ctx.addIssue({
+      code: z.ZodIssueCode.custom,
+      message: 'Enter the registered MoMo account holder full name',
+      path: ['momo_account_name'],
+    });
+  }
 });
 
 export default function RestaurantSettings({ zones = [] }) {
@@ -72,6 +110,9 @@ export default function RestaurantSettings({ zones = [] }) {
       phone: '',
       zone_id: '',
       minimum_order_value: 0,
+      momo_provider: 'MTN',
+      momo_number: '',
+      momo_account_name: '',
     },
     mode: 'onTouched',
   });
@@ -100,18 +141,21 @@ export default function RestaurantSettings({ zones = [] }) {
           };
 
           setRestaurantName(data.restaurant_name || 'Mama Put Kitchen');
-          setCommissionRate(data.commission_rate || 20);
+          setCommissionRate(data.food_commission_rate ?? data.commission_rate ?? 20);
           setIsOpen(Boolean(data.is_open));
 
           reset({
             slogan: data.slogan || '',
             description: data.description || '',
-            tags: data.tags ? data.tags.join(', ') : '',
+            tags: Array.isArray(data.tags) ? data.tags.join(', ') : (data.tags || ''),
             operating_hours: data.operating_hours || '08:00 AM - 10:00 PM',
             prep_time: data.prep_time || '20-30 min',
             phone: data.phone || '',
             zone_id: data.zone_id || (zones[0]?.id || ''),
-            minimum_order_value: data.minimum_order_value || 0,
+            minimum_order_value: data.minimum_order_value ?? 0,
+            momo_provider: data.momo_provider || 'MTN',
+            momo_number: data.momo_number || '',
+            momo_account_name: data.momo_account_name || '',
           });
           
           if (data.logo_url) setLogoPreview(formatImageUrl(data.logo_url));
@@ -173,6 +217,9 @@ export default function RestaurantSettings({ zones = [] }) {
       payload.append('prep_time', values.prep_time);
       payload.append('tags', JSON.stringify(formattedTags));
       payload.append('minimum_order_value', parseFloat(values.minimum_order_value) || 0);
+      if (values.momo_provider) payload.append('momo_provider', values.momo_provider);
+      payload.append('momo_number', (values.momo_number || '').replace(/\s+/g, ''));
+      payload.append('momo_account_name', (values.momo_account_name || '').trim());
 
       if (logoFile) payload.append('logo', logoFile);
       if (coverFile) payload.append('cover', coverFile);
@@ -185,28 +232,23 @@ export default function RestaurantSettings({ zones = [] }) {
         body: payload
       });
 
+      const resData = await res.json().catch(() => ({}));
       if (res.ok) {
         toast.success("Storefront settings and profile branding updated successfully!", "Settings Published");
       } else {
-        toast.success("Storefront preferences updated for active session.", "Settings Saved");
+        toast.error(resData.message || "Failed to save storefront settings.", "Save Failed");
       }
     } catch {
-      toast.info("Storefront preferences saved locally in preview mode.", "Saved Locally");
+      toast.error("Network error saving storefront settings. Please retry.", "Connection Error");
     } finally {
       setSaving(false);
     }
   };
 
   const toggleStatus = async () => {
-    const nextStatus = !isOpen;
+    const prevStatus = isOpen;
+    const nextStatus = !prevStatus;
     setIsOpen(nextStatus);
-
-    toast.info(
-      nextStatus 
-        ? "Kitchen is now ONLINE. New customer orders will be accepted." 
-        : "Kitchen is now OFFLINE. New incoming orders paused.",
-      nextStatus ? "Storefront Online" : "Storefront Paused"
-    );
 
     try {
       const token = localStorage.getItem('token');
@@ -217,12 +259,24 @@ export default function RestaurantSettings({ zones = [] }) {
           'Authorization': `Bearer ${token}`
         }
       });
-      const data = await res.json(); 
-      if (res.ok && typeof data.is_open === 'boolean') {
-        setIsOpen(data.is_open);
+      const data = await res.json().catch(() => ({}));
+      if (!res.ok) {
+        setIsOpen(prevStatus);
+        toast.error(data.message || "Unable to update kitchen availability.", "Status Error");
+        return;
       }
+
+      const confirmedOpen = typeof data.is_open === 'boolean' ? data.is_open : nextStatus;
+      setIsOpen(confirmedOpen);
+      toast.info(
+        confirmedOpen
+          ? "Kitchen is now ONLINE. New customer orders will be accepted."
+          : "Kitchen is now OFFLINE. New incoming orders paused.",
+        confirmedOpen ? "Storefront Online" : "Storefront Paused"
+      );
     } catch {
-      // Local toggle preserved in preview mode
+      setIsOpen(prevStatus);
+      toast.error("Network error updating kitchen availability.", "Connection Error");
     }
   };
 
@@ -471,13 +525,6 @@ export default function RestaurantSettings({ zones = [] }) {
                     {zones.map(z => (
                       <option key={z.id} value={z.id}>{z.name}</option>
                     ))}
-                    {zones.length === 0 && (
-                      <>
-                        <option value="zone-douala-akwa">Douala - Akwa</option>
-                        <option value="zone-douala-bonapriso">Douala - Bonapriso</option>
-                        <option value="zone-yaounde-bastos">Yaoundé - Bastos</option>
-                      </>
-                    )}
                   </select>
                 </div>
                 <FormError message={errors.zone_id?.message} />
@@ -497,6 +544,62 @@ export default function RestaurantSettings({ zones = [] }) {
                   {...register('minimum_order_value')}
                 />
                 <FormError message={errors.minimum_order_value?.message} />
+              </div>
+            </div>
+          </div>
+
+          {/* SECTION 4: PAYOUT DESTINATION (MOBILE MONEY) */}
+          <div className="bg-white rounded-2xl sm:rounded-[32px] p-4 sm:p-8 shadow-sm border border-slate-100">
+            <h3 className="text-xs sm:text-sm font-black text-slate-400 uppercase tracking-widest mb-4 sm:mb-6 flex items-center gap-2">
+              <Wallet size={16} className="text-emerald-600"/> Mobile Money Payout Destination
+            </h3>
+
+            <div className="grid grid-cols-1 md:grid-cols-3 gap-4 sm:gap-6">
+              <div>
+                <FormLabel htmlFor="momo_provider">
+                  Provider
+                </FormLabel>
+                <select
+                  id="momo_provider"
+                  className="w-full bg-slate-50 border border-slate-200 rounded-xl sm:rounded-2xl py-3.5 sm:py-4 px-4 sm:px-5 font-medium text-slate-900 outline-none focus:border-indigo-500 focus:bg-white text-sm"
+                  {...register('momo_provider')}
+                >
+                  <option value="MTN">MTN MoMo</option>
+                  <option value="ORANGE">Orange Money</option>
+                </select>
+                <FormError message={errors.momo_provider?.message} />
+              </div>
+
+              <div>
+                <FormLabel htmlFor="momo_number">
+                  MoMo Number
+                </FormLabel>
+                <input
+                  id="momo_number"
+                  type="tel"
+                  placeholder="670 000 000"
+                  className={`w-full bg-slate-50 border rounded-xl sm:rounded-2xl py-3.5 sm:py-4 px-4 sm:px-5 font-medium text-slate-900 outline-none transition-all text-sm ${
+                    errors.momo_number ? 'border-rose-400 bg-rose-50/30' : 'border-slate-200 focus:border-indigo-500 focus:bg-white'
+                  }`}
+                  {...register('momo_number')}
+                />
+                <FormError message={errors.momo_number?.message} />
+              </div>
+
+              <div>
+                <FormLabel htmlFor="momo_account_name">
+                  Registered Account Name
+                </FormLabel>
+                <input
+                  id="momo_account_name"
+                  type="text"
+                  placeholder="Account holder full name"
+                  className={`w-full bg-slate-50 border rounded-xl sm:rounded-2xl py-3.5 sm:py-4 px-4 sm:px-5 font-medium text-slate-900 outline-none transition-all text-sm ${
+                    errors.momo_account_name ? 'border-rose-400 bg-rose-50/30' : 'border-slate-200 focus:border-indigo-500 focus:bg-white'
+                  }`}
+                  {...register('momo_account_name')}
+                />
+                <FormError message={errors.momo_account_name?.message} />
               </div>
             </div>
           </div>

@@ -1,16 +1,17 @@
-import React, { useState, useEffect } from 'react';
+import React, { useState, useEffect, useRef } from 'react';
 import { 
   Phone, Search, DollarSign, Loader2, Bike, 
   Wallet, Pencil, Banknote, Download, Trash2, X, Check, PauseCircle,
-  MapPin, Shield, ChevronRight, Filter, AlertOctagon, Plus, Car
+  MapPin, Shield, ChevronRight, Filter, AlertOctagon, Plus, Car, AlertTriangle
 } from 'lucide-react';
 import { useForm } from 'react-hook-form';
 import { zodResolver } from '@hookform/resolvers/zod';
 import { useToast } from '../context/ToastContext';
 import { riderFormSchema, commissionRateSchema } from '../schemas';
 import { FormError, FormLabel } from '../components/FormField';
+import { SingleRiderPayoutModal } from './Payroll';
 
-const API_URL = import.meta.env.VITE_API_URL || 'https://zamdey-backend.onrender.com/api';
+import { API_URL } from '../config';
 
 const StatWidget = ({ label, value, sub, color }) => (
   <div className="bg-white p-4 rounded-2xl border border-slate-100 shadow-sm flex flex-col min-w-[160px]">
@@ -31,6 +32,10 @@ export default function Riders() {
   const [isContractModalOpen, setIsContractModalOpen] = useState(false);
   const [contractModalType, setContractModalType] = useState('APPROVE');
   const [isAddRiderOpen, setIsAddRiderOpen] = useState(false);
+  const [payoutTargetRider, setPayoutTargetRider] = useState(null);
+  const [confirmBatchOpen, setConfirmBatchOpen] = useState(false);
+  const [processingBatch, setProcessingBatch] = useState(false);
+  const batchInFlightRef = useRef(false);
 
   const fetchRiders = async () => {
     try {
@@ -42,7 +47,7 @@ export default function Riders() {
           ...r,
           account_status: r.account_status || 'PENDING',
           wallet_balance: r.wallet_balance || 0,
-          commission_rate: r.commission_rate || 20,
+          commission_rate: r.commission_rate ?? 20,
           zone: r.current_zone || r.zone || "Douala - Akwa",
           vehicle_type: r.vehicle_type || 'BIKE'
       })) : [];
@@ -112,24 +117,27 @@ export default function Riders() {
     }
   };
 
-  const handlePayout = async (rider) => {
+  const handlePayout = (rider) => {
     if (!rider.wallet_balance || rider.wallet_balance <= 0) {
       toast.info(`Rider ${rider.name} has zero pending wallet balance.`, "No Balance Due");
       return;
     }
-
-    toast.info(
-      `Use "Pay Fleet" to run batch Mobile Money payroll for riders with positive wallet balances.`,
-      "Batch Payroll"
-    );
+    setPayoutTargetRider(rider);
   };
 
-  const handleBatchPayout = async () => {
+  const handleBatchPayout = () => {
     const totalDue = riders.reduce((acc, r) => acc + (r.wallet_balance || 0), 0);
     if (totalDue <= 0) {
       toast.info("All rider balances are currently settled. No payouts due.", "Fleet Settled");
       return;
     }
+    setConfirmBatchOpen(true);
+  };
+
+  const executeBatchPayout = async () => {
+    if (batchInFlightRef.current) return;
+    batchInFlightRef.current = true;
+    setProcessingBatch(true);
 
     try {
       const token = localStorage.getItem('token');
@@ -140,23 +148,32 @@ export default function Riders() {
       const data = await res.json().catch(() => ({}));
       if (!res.ok) throw new Error(data.message || 'Batch payout failed');
       toast.success(data.message || `Fleet batch payroll processed.`, "Batch Payout Completed");
-      fetchRiders();
+      setConfirmBatchOpen(false);
+      await fetchRiders();
     } catch (error) {
       toast.error(error.message || "Failed to process fleet batch payouts.", "Payout Error");
+    } finally {
+      setProcessingBatch(false);
+      batchInFlightRef.current = false;
     }
   };
 
   const handleEmergencyReset = async (rider) => {
-    toast.success(`Active assignment lock cleared for ${rider.name}. Status reset to Available.`, "Lock Overridden");
     try {
       const token = localStorage.getItem('token');
-      await fetch(`${API_URL}/admin/riders/${rider.id}/reset-lock`, { 
+      const res = await fetch(`${API_URL}/admin/riders/${rider.id}/reset-lock`, { 
         method: 'POST',
         headers: { 'Authorization': `Bearer ${token}` }
       });
+      const data = await res.json().catch(() => ({}));
+      if (!res.ok) {
+        toast.error(data.message || `Could not clear lock for ${rider.name}.`, "Reset Failed");
+        return;
+      }
+      toast.success(`Active assignment lock cleared for ${rider.name}. Status reset to Available.`, "Lock Overridden");
       fetchRiders();
     } catch {
-      // Local state preserved
+      toast.error(`Network error resetting lock for ${rider.name}.`, "Connection Error");
     }
   };
 
@@ -290,7 +307,19 @@ export default function Riders() {
                 </div>
                 <div className="flex justify-between">
                   <span className="text-slate-400 font-bold uppercase text-[10px]">Wallet Due</span>
-                  <span className="font-black text-emerald-600">{rider.wallet_balance?.toLocaleString() || 0} XAF</span>
+                  <span className="font-black text-emerald-600">{Math.round(rider.wallet_balance || 0).toLocaleString()} XAF</span>
+                </div>
+                <div className="flex justify-between items-center">
+                  <span className="text-slate-400 font-bold uppercase text-[10px]">MoMo Account</span>
+                  {rider.momo_number ? (
+                    <span className="font-bold text-slate-700 text-[11px]">
+                      {rider.momo_provider || 'MoMo'} · {rider.momo_number}
+                    </span>
+                  ) : (
+                    <span className="text-[11px] font-bold text-amber-600 flex items-center gap-1">
+                      <AlertTriangle size={11} /> Not Set
+                    </span>
+                  )}
                 </div>
               </div>
             </div>
@@ -305,7 +334,7 @@ export default function Riders() {
               </button>
 
               <div className="flex items-center gap-1.5">
-                {rider.account_status === 'PENDING' && (
+                {(rider.account_status === 'PENDING' || rider.account_status === 'SUSPENDED') && (
                   <button 
                     type="button"
                     onClick={() => openContractModal(rider, 'APPROVE')} 
@@ -392,6 +421,87 @@ export default function Riders() {
           }}
         />
       )}
+
+      {/* SINGLE RIDER PAYOUT MODAL */}
+      {payoutTargetRider && (
+        <SingleRiderPayoutModal
+          isOpen={Boolean(payoutTargetRider)}
+          rider={payoutTargetRider}
+          onClose={() => setPayoutTargetRider(null)}
+          onSuccess={async () => {
+            setPayoutTargetRider(null);
+            await fetchRiders();
+          }}
+        />
+      )}
+
+      {/* BATCH PAYOUT CONFIRMATION MODAL */}
+      {confirmBatchOpen && (
+        <div className="fixed inset-0 z-[100] flex items-center justify-center p-4 bg-slate-900/60 backdrop-blur-sm">
+          <div className="bg-white w-full max-w-md rounded-3xl overflow-hidden shadow-2xl border border-slate-100">
+            <div className="p-6 bg-slate-900 text-white flex justify-between items-center">
+              <div>
+                <h3 className="text-lg font-black uppercase tracking-tight">Confirm Fleet Batch Payroll</h3>
+                <p className="text-[11px] text-slate-400 font-semibold mt-0.5">
+                  Review eligible balances before PawaPay transfer
+                </p>
+              </div>
+              <button
+                type="button"
+                disabled={processingBatch}
+                onClick={() => setConfirmBatchOpen(false)}
+                className="w-8 h-8 rounded-lg bg-slate-800 text-slate-300 flex items-center justify-center cursor-pointer"
+              >
+                <X size={16} />
+              </button>
+            </div>
+            <div className="p-6 space-y-5 text-xs">
+              <div className="bg-slate-50 border border-slate-200 rounded-2xl p-4 space-y-2">
+                <div className="flex justify-between">
+                  <span className="text-slate-500 font-bold uppercase">Riders with MoMo &amp; Balance</span>
+                  <span className="font-black text-slate-900">
+                    {riders.filter(r => (r.wallet_balance || 0) > 0 && r.momo_number).length}
+                  </span>
+                </div>
+                <div className="flex justify-between">
+                  <span className="text-slate-500 font-bold uppercase">Total Payable</span>
+                  <span className="font-black text-emerald-600 text-base">
+                    {Math.round(riders.filter(r => (r.wallet_balance || 0) > 0 && r.momo_number).reduce((s, r) => s + (r.wallet_balance || 0), 0)).toLocaleString()} XAF
+                  </span>
+                </div>
+                {riders.some(r => (r.wallet_balance || 0) > 0 && !r.momo_number) && (
+                  <div className="flex justify-between text-amber-700">
+                    <span className="font-bold uppercase">Skipped (No MoMo)</span>
+                    <span className="font-black">
+                      {riders.filter(r => (r.wallet_balance || 0) > 0 && !r.momo_number).length} riders
+                    </span>
+                  </div>
+                )}
+              </div>
+
+              <div className="grid grid-cols-2 gap-3">
+                <button
+                  type="button"
+                  disabled={processingBatch}
+                  onClick={() => setConfirmBatchOpen(false)}
+                  className="py-3 rounded-xl bg-slate-100 text-slate-700 text-xs font-black uppercase cursor-pointer"
+                >
+                  Cancel
+                </button>
+                <button
+                  type="button"
+                  disabled={processingBatch || riders.filter(r => (r.wallet_balance || 0) > 0 && r.momo_number).length === 0}
+                  onClick={executeBatchPayout}
+                  className="py-3 rounded-xl bg-emerald-600 hover:bg-emerald-700 text-white text-xs font-black uppercase flex items-center justify-center gap-2 cursor-pointer disabled:opacity-50"
+                >
+                  {processingBatch && <Loader2 size={14} className="animate-spin" />}
+                  Confirm &amp; Pay
+                </button>
+              </div>
+            </div>
+          </div>
+        </div>
+      )}
     </div>
   );
 }
@@ -406,7 +516,7 @@ function RiderContractModal({ isOpen, rider, modalType, onClose, onSuccess }) {
   } = useForm({
     resolver: zodResolver(commissionRateSchema),
     defaultValues: {
-      commission_rate: rider?.commission_rate || 20,
+      commission_rate: rider?.commission_rate ?? 20,
     },
     mode: 'onTouched',
   });
@@ -527,14 +637,26 @@ function AddRiderModal({ isOpen, onClose, onSuccess }) {
   const onSubmit = async (values) => {
     try {
       const token = localStorage.getItem('token');
-      await fetch(`${API_URL}/admin/riders`, {
+      const res = await fetch(`${API_URL}/admin/riders`, {
         method: 'POST',
         headers: { 'Content-Type': 'application/json', 'Authorization': `Bearer ${token}` },
         body: JSON.stringify(values),
       });
 
-      const newRider = {
-        id: `rider-${Date.now()}`,
+      const data = await res.json().catch(() => ({}));
+      if (!res.ok) {
+        toast.error(
+          data.message ||
+            (res.status === 404
+              ? 'Direct rider creation is not enabled on the server. Couriers must apply via the signup portal and be approved in Approvals.'
+              : 'Failed to register courier.'),
+          'Onboarding Unavailable'
+        );
+        return;
+      }
+
+      const newRider = data.rider || data || {
+        id: data.id,
         name: values.name,
         phone: values.phone,
         vehicle_type: values.vehicle_type,
@@ -544,21 +666,10 @@ function AddRiderModal({ isOpen, onClose, onSuccess }) {
         wallet_balance: 0,
       };
 
-      toast.success(`Rider ${values.name} onboarded into fleet.`, "Courier Registered");
+      toast.success(`Rider ${values.name} onboarded into fleet.`, 'Courier Registered');
       onSuccess(newRider);
     } catch {
-      const newRider = {
-        id: `rider-${Date.now()}`,
-        name: values.name,
-        phone: values.phone,
-        vehicle_type: values.vehicle_type,
-        zone: values.zone,
-        commission_rate: values.commission_rate,
-        account_status: 'ACTIVE',
-        wallet_balance: 0,
-      };
-      toast.success(`Rider ${values.name} onboarded into session.`, "Courier Registered");
-      onSuccess(newRider);
+      toast.error('Network error onboarding courier. Please retry.', 'Connection Error');
     }
   };
 

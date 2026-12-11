@@ -9,39 +9,13 @@ import { useToast } from '../context/ToastContext';
 import { supportTicketReplySchema } from '../schemas';
 import { FormError, FormLabel } from '../components/FormField';
 
-const API_URL = import.meta.env.VITE_API_URL || 'https://zamdey-backend.onrender.com/api';
-
-const SAMPLE_TICKETS = [
-  {
-    id: 'TICK-802',
-    user_name: 'Clarisse Tchounkeu (Customer)',
-    subject: 'Delayed Delivery & Cold Food',
-    message: 'My lunch delivery from Poulet DG was over 45 minutes late and arrived lukewarm. Rider stated heavy traffic at Akwa roundabout.',
-    status: 'Pending',
-    created_at: new Date(Date.now() - 3600000).toISOString(),
-  },
-  {
-    id: 'TICK-803',
-    user_name: 'Mama Put Kitchen (Merchant)',
-    subject: 'Rider No-Show on Order #4412',
-    message: 'We prepared the grilled fish 25 minutes ago. Order was assigned to rider Boris but GPS shows him inactive in Bonapriso.',
-    status: 'Pending',
-    created_at: new Date(Date.now() - 7200000).toISOString(),
-  },
-  {
-    id: 'TICK-801',
-    user_name: 'Fabrice Mbida (Rider)',
-    subject: 'Customer Wrong Phone Number',
-    message: 'Delivering to Denver area but client phone number has missing digit. Customer could not be reached for 15 minutes.',
-    status: 'Resolved',
-    created_at: new Date(Date.now() - 86400000).toISOString(),
-  }
-];
+import { API_URL } from '../config';
 
 export default function Complaints() {
   const toast = useToast();
   const [complaints, setComplaints] = useState([]);
   const [loading, setLoading] = useState(true);
+  const [apiUnavailable, setApiUnavailable] = useState(false);
   const [filter, setFilter] = useState('All');
   const [selectedTicket, setSelectedTicket] = useState(null);
 
@@ -57,36 +31,43 @@ export default function Complaints() {
       });
       if (res.ok) {
         const data = await res.json();
-        if (Array.isArray(data) && data.length > 0) {
-          setComplaints(data);
-        } else {
-          setComplaints(SAMPLE_TICKETS);
-        }
+        setApiUnavailable(false);
+        setComplaints(Array.isArray(data) ? data : data?.tickets || []);
       } else {
-        setComplaints(SAMPLE_TICKETS);
+        setApiUnavailable(true);
+        setComplaints([]);
       }
     } catch {
-      setComplaints(SAMPLE_TICKETS);
+      setApiUnavailable(true);
+      setComplaints([]);
     } finally {
       setLoading(false);
     }
   };
 
   const handleResolveDirect = async (id) => {
-    setComplaints(prev => prev.map(c => 
-      c.id === id ? { ...c, status: "Resolved" } : c
+    const prevComplaints = [...complaints];
+    setComplaints(prev => prev.map(c =>
+      c.id === id ? { ...c, status: 'Resolved' } : c
     ));
-    toast.success(`Support ticket ${id} marked as resolved.`, "Ticket Resolved");
 
     try {
       const token = localStorage.getItem('token');
-      await fetch(`${API_URL}/support/${id}`, {
+      const res = await fetch(`${API_URL}/support/${id}`, {
         method: 'PATCH',
         headers: { 'Content-Type': 'application/json', 'Authorization': `Bearer ${token}` },
         body: JSON.stringify({ status: 'Resolved' })
       });
+      const data = await res.json().catch(() => ({}));
+      if (!res.ok) {
+        setComplaints(prevComplaints);
+        toast.error(data.message || 'Support ticket service is not enabled on the server.', 'Resolve Failed');
+        return;
+      }
+      toast.success(`Support ticket ${id} marked as resolved.`, 'Ticket Resolved');
     } catch {
-      // Local state preserved
+      setComplaints(prevComplaints);
+      toast.error('Network error resolving ticket.', 'Connection Error');
     }
   };
 
@@ -176,6 +157,16 @@ export default function Complaints() {
               </div>
             </div>
           ))
+        ) : apiUnavailable ? (
+          <div className="text-center py-20 bg-white border border-dashed border-amber-200 rounded-2xl px-6">
+             <div className="w-16 h-16 bg-amber-50 rounded-full flex items-center justify-center mx-auto mb-4 text-amber-600">
+                <AlertCircle size={32} />
+             </div>
+             <h3 className="text-lg font-black text-slate-900 uppercase italic">Support Tickets Endpoint Unavailable</h3>
+             <p className="text-xs font-medium text-slate-500 max-w-md mx-auto mt-2">
+               The live <code className="font-mono text-slate-700">/api/support</code> ticketing service is not mounted on the backend yet. Configure your live Phone and WhatsApp support numbers in <b>Settings</b> for direct escalations.
+             </p>
+          </div>
         ) : (
           <div className="text-center py-24 bg-white border border-dashed border-slate-200 rounded-2xl">
              <div className="w-16 h-16 bg-emerald-50 rounded-full flex items-center justify-center mx-auto mb-4 text-emerald-500">
@@ -224,19 +215,23 @@ function ReplyTicketModal({ isOpen, ticket, onClose, onSuccess }) {
   const onSubmit = async (values) => {
     try {
       const token = localStorage.getItem('token');
-      await fetch(`${API_URL}/support/${ticket.id}/reply`, {
+      const res = await fetch(`${API_URL}/support/${ticket.id}/reply`, {
         method: 'POST',
         headers: { 'Content-Type': 'application/json', 'Authorization': `Bearer ${token}` },
         body: JSON.stringify(values),
       });
 
+      const data = await res.json().catch(() => ({}));
+      if (!res.ok) {
+        toast.error(data.message || 'Support ticket service is not enabled on the server.', 'Reply Failed');
+        return;
+      }
+
       const refundNote = values.refundAmount ? ` (Compensation: ${Number(values.refundAmount).toLocaleString()} XAF credited)` : '';
-      toast.success(`Support reply dispatched to ${ticket.user_name}${refundNote}.`, "Response Sent");
+      toast.success(`Support reply dispatched to ${ticket.user_name}${refundNote}.`, 'Response Sent');
       onSuccess({ id: ticket.id, status: values.status });
     } catch {
-      const refundNote = values.refundAmount ? ` (Compensation: ${Number(values.refundAmount).toLocaleString()} XAF credited)` : '';
-      toast.success(`Support reply saved in preview session for ${ticket.user_name}${refundNote}.`, "Response Sent");
-      onSuccess({ id: ticket.id, status: values.status });
+      toast.error('Network error sending ticket reply. Please retry.', 'Connection Error');
     }
   };
 

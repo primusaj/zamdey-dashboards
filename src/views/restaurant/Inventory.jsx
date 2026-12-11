@@ -10,50 +10,11 @@ import { useToast } from '../../context/ToastContext';
 import { menuItemSchema } from '../../schemas';
 import { FormError, FormLabel } from '../../components/FormField';
 
-const API_URL = import.meta.env.VITE_API_URL || 'https://zamdey-backend.onrender.com/api';
-
-const DEFAULT_ITEMS = [
-  {
-    id: 'demo-item-1',
-    name: 'Ndole Royal & Plantains',
-    price: 3500,
-    promo_price: 3000,
-    category: 'Traditional Grills',
-    description: 'Fresh bitterleaf cooked with peanut paste, beef, smoked fish and crayfish, served with ripe fried plantains.',
-    tags: ['Traditional', 'Chef Special', 'Spicy'],
-    is_popular: true,
-    is_available: true,
-    image_url: 'https://images.unsplash.com/photo-1546069901-ba9599a7e63c?w=500',
-  },
-  {
-    id: 'demo-item-2',
-    name: 'Poulet DG Special',
-    price: 4500,
-    promo_price: null,
-    category: 'Poultry',
-    description: 'Directeur General chicken sautéed with carrots, bell peppers, green beans, onions and sweet fried plantains.',
-    tags: ['Signature', 'Popular'],
-    is_popular: true,
-    is_available: true,
-    image_url: 'https://images.unsplash.com/photo-1598515214211-89d3c73ae83b?w=500',
-  },
-  {
-    id: 'demo-item-3',
-    name: 'Grilled Braai Fish (Bar)',
-    price: 5000,
-    promo_price: 4500,
-    category: 'Seafood',
-    description: 'Whole charcoal grilled fish seasoned with Cameroon spices, served with miondo and pepper sauce.',
-    tags: ['Grill', 'Seafood'],
-    is_popular: false,
-    is_available: true,
-    image_url: 'https://images.unsplash.com/photo-1519708227418-c8fd9a32b7a2?w=500',
-  },
-];
+import { API_URL, BASE_URL } from '../../config';
 
 export default function Inventory() { 
   const toast = useToast();
-  const [menu, setMenu] = useState(DEFAULT_ITEMS);
+  const [menu, setMenu] = useState([]);
   const [loading, setLoading] = useState(true);
   
   // UI States
@@ -84,10 +45,8 @@ export default function Inventory() {
 
   const getFullImageUrl = (path) => {
     if (!path) return "https://images.unsplash.com/photo-1546069901-ba9599a7e63c?w=500";
-    if (path.startsWith('uploads/') || path.startsWith('uploads\\')) {
-      return `${API_URL.replace('/api', '')}/${path.replace(/\\/g, '/')}`;
-    }
-    return path;
+    if (path.startsWith('http') || path.startsWith('data:')) return path;
+    return `${BASE_URL}/${path.replace(/\\/g, '/').replace(/^\/+/, '')}`;
   };
 
   // 🔄 1. SYNC: Fetch Vendor's Own Menu
@@ -102,15 +61,15 @@ export default function Inventory() {
       const res = await fetch(`${API_URL}/restaurant/menu`, {
         headers: { 'Authorization': `Bearer ${token}` }
       });
-      
+
       if (res.ok) {
         const data = await res.json();
-        if (Array.isArray(data) && data.length > 0) {
+        if (Array.isArray(data)) {
           setMenu(data);
         }
       }
-    } catch {
-      // Keep defaults
+    } catch (error) {
+      console.error('Menu fetch error:', error);
     } finally {
       setLoading(false);
     }
@@ -200,14 +159,15 @@ export default function Inventory() {
   // ⚡ SAVE WITH REACT HOOK FORM + ZOD
   const onSaveItem = async (data) => {
     const token = localStorage.getItem('token');
-    
+    const prevMenu = [...menu];
+
     const payload = {
       name: data.name.trim(),
       price: Number(data.price),
       category: data.category.trim(),
       description: data.description ? data.description.trim() : '',
       is_popular: isPopular,
-      image_url: previewImage || activeItem?.image_url || "https://images.unsplash.com/photo-1546069901-ba9599a7e63c?w=500", 
+      image_url: previewImage || activeItem?.image_url || "https://images.unsplash.com/photo-1546069901-ba9599a7e63c?w=500",
       is_available: activeItem ? activeItem.is_available : true,
     };
 
@@ -219,78 +179,93 @@ export default function Inventory() {
     } else {
       setMenu(prev => prev.map(i => i.id === activeItem.id ? optimisticItem : i));
     }
-    
-    closePanel(); 
 
     try {
       let response;
-      if (activeItem?.id && !activeItem.id.startsWith('demo-') && !activeItem.id.startsWith('item-')) {
+      if (activeItem?.id && !String(activeItem.id).startsWith('item-')) {
         response = await fetch(`${API_URL}/restaurant/menu/${activeItem.id}`, {
           method: 'PUT',
-          headers: { 
+          headers: {
             'Content-Type': 'application/json',
-            'Authorization': `Bearer ${token}` 
+            'Authorization': `Bearer ${token}`
           },
           body: JSON.stringify(payload)
         });
       } else {
         response = await fetch(`${API_URL}/restaurant/menu`, {
           method: 'POST',
-          headers: { 
+          headers: {
             'Content-Type': 'application/json',
-            'Authorization': `Bearer ${token}` 
+            'Authorization': `Bearer ${token}`
           },
           body: JSON.stringify(payload)
         });
       }
 
-      if (response && response.ok) {
-        const realItem = await response.json();
-        setMenu(currentMenu => currentMenu.map(item => 
-          (item.id === tempId || item.id === activeItem?.id) ? realItem : item
+      const resJson = await response.json().catch(() => ({}));
+      if (response.ok) {
+        setMenu(currentMenu => currentMenu.map(item =>
+          (item.id === tempId || item.id === activeItem?.id) ? resJson : item
         ));
+        closePanel();
         toast.success(`"${payload.name}" updated in your live catalog.`, 'Menu Updated');
       } else {
-        toast.success(`"${payload.name}" saved to your active session menu.`, 'Item Saved');
+        setMenu(prevMenu);
+        toast.error(resJson.message || `Failed to save "${payload.name}".`, 'Save Failed');
       }
     } catch {
-      toast.info(`"${payload.name}" saved locally in preview mode.`, 'Saved Locally');
+      setMenu(prevMenu);
+      toast.error(`Network error saving "${payload.name}". Please retry.`, 'Connection Error');
     }
   };
 
   const handleDelete = async (id, name) => {
+    const prevMenu = [...menu];
     setMenu(prev => prev.filter(i => i.id !== id));
-    toast.success(`"${name}" removed from menu.`, 'Item Deleted');
 
     try {
       const token = localStorage.getItem('token');
-      await fetch(`${API_URL}/restaurant/menu/${id}`, {
+      const res = await fetch(`${API_URL}/restaurant/menu/${id}`, {
         method: 'DELETE',
         headers: { 'Authorization': `Bearer ${token}` }
       });
+      const data = await res.json().catch(() => ({}));
+      if (!res.ok) {
+        setMenu(prevMenu);
+        toast.error(data.message || `Failed to delete "${name}".`, 'Delete Failed');
+        return;
+      }
+      toast.success(`"${name}" removed from menu.`, 'Item Deleted');
     } catch {
-      // Local removal already reflected
+      setMenu(prevMenu);
+      toast.error(`Network error deleting "${name}".`, 'Connection Error');
     }
   };
 
   const toggleItemStatus = async (item) => {
+    const prevMenu = [...menu];
     const nextStatus = !item.is_available;
-    const updatedMenu = menu.map(i => i.id === item.id ? {...i, is_available: nextStatus} : i);
-    setMenu(updatedMenu);
-
-    toast.info(
-      `"${item.name}" is now ${nextStatus ? 'marked Available' : 'marked Sold Out'}.`,
-      nextStatus ? 'Item In Stock' : 'Item Out of Stock'
-    );
+    setMenu(menu.map(i => i.id === item.id ? { ...i, is_available: nextStatus } : i));
 
     try {
       const token = localStorage.getItem('token');
-      await fetch(`${API_URL}/restaurant/menu/${item.id}/status`, {
+      const res = await fetch(`${API_URL}/restaurant/menu/${item.id}/status`, {
         method: 'PATCH',
         headers: { 'Authorization': `Bearer ${token}` }
       });
+      const data = await res.json().catch(() => ({}));
+      if (!res.ok) {
+        setMenu(prevMenu);
+        toast.error(data.message || `Could not update stock status for "${item.name}".`, 'Update Failed');
+        return;
+      }
+      toast.info(
+        `"${item.name}" is now ${nextStatus ? 'marked Available' : 'marked Sold Out'}.`,
+        nextStatus ? 'Item In Stock' : 'Item Out of Stock'
+      );
     } catch {
-      // Keep optimistic update
+      setMenu(prevMenu);
+      toast.error(`Network error updating "${item.name}".`, 'Connection Error');
     }
   };
 

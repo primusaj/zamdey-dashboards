@@ -1,16 +1,14 @@
 import React, { useState, useEffect } from 'react';
 import { 
   LayoutDashboard, ShoppingBag, Settings, 
-  ChefHat, UtensilsCrossed, LogOut, AlertCircle, X 
+  ChefHat, UtensilsCrossed, LogOut, AlertCircle, X, Phone, MessageCircle 
 } from 'lucide-react';
 
-const API_URL = import.meta.env.VITE_API_URL || 'https://zamdey-backend.onrender.com/api';
+import { fetchPlatformSettings, getWhatsAppHref } from '../../config';
 
-export default function VendorSidebar({ activeView, setActiveView, mobileOpen, onClose }) {
+export default function VendorSidebar({ activeView, setActiveView, platformSettings, mobileOpen, onClose }) {
   const [isLogoutModalOpen, setIsLogoutModalOpen] = useState(false);
-  
-  // 🚨 State to hold the dynamic support number, with a fallback default
-  const [supportNumber, setSupportNumber] = useState('670 00 00 00');
+  const [fallbackSettings, setFallbackSettings] = useState(null);
 
   const menuItems = [
     { name: 'Dashboard', icon: <LayoutDashboard size={20} /> },
@@ -20,24 +18,23 @@ export default function VendorSidebar({ activeView, setActiveView, mobileOpen, o
     { name: 'Settings', icon: <Settings size={20} /> },
   ];
 
-  // 🔄 FETCH PLATFORM SETTINGS
+  // 🔄 FETCH PLATFORM SETTINGS IF PROP NOT YET LOADED
   useEffect(() => {
-    const fetchSupportSettings = async () => {
-      try {
-        const res = await fetch(`${API_URL}/platform/settings`);
-        if (res.ok) {
-          const data = await res.json();
-          if (data.support_phone) {
-            setSupportNumber(data.support_phone);
-          }
-        }
-      } catch (error) {
-        console.log("Support number sync pending Admin module completion.");
-      }
+    if (platformSettings?.support_phone || platformSettings?.support_whatsapp) return;
+    let mounted = true;
+    const loadSupport = async () => {
+      const data = await fetchPlatformSettings(localStorage.getItem('token'), false);
+      if (mounted && data) setFallbackSettings(data);
     };
+    loadSupport();
+    return () => {
+      mounted = false;
+    };
+  }, [platformSettings]);
 
-    fetchSupportSettings();
-  }, []);
+  const activeSupport = platformSettings || fallbackSettings;
+  const supportPhone = activeSupport?.support_phone || '';
+  const supportWhatsapp = activeSupport?.support_whatsapp || '';
 
   // 🚪 EXECUTE LOGOUT
   const confirmLogout = () => {
@@ -118,9 +115,30 @@ export default function VendorSidebar({ activeView, setActiveView, mobileOpen, o
         </div>
 
         {/* SUPPORT BOX */}
-        <div className="p-4 bg-slate-50 rounded-xl border border-slate-100">
-          <p className="text-[9px] font-black text-slate-400 uppercase tracking-widest">Support Line</p>
-          <p className="text-xs font-bold text-slate-900 mt-1">{supportNumber}</p>
+        <div className="p-4 bg-slate-50 rounded-xl border border-slate-100 space-y-2">
+          <p className="text-[9px] font-black text-slate-400 uppercase tracking-widest">Platform Support</p>
+          {supportPhone ? (
+            <a
+              href={`tel:${supportPhone.replace(/\s+/g, '')}`}
+              className="flex items-center gap-2 text-xs font-bold text-slate-900 hover:text-indigo-600 transition-colors"
+            >
+              <Phone size={13} className="text-indigo-600 shrink-0" />
+              <span className="truncate">{supportPhone}</span>
+            </a>
+          ) : (
+            <p className="text-xs font-medium text-slate-400">Syncing support contact...</p>
+          )}
+          {supportWhatsapp && (
+            <a
+              href={getWhatsAppHref(supportWhatsapp)}
+              target="_blank"
+              rel="noreferrer"
+              className="flex items-center gap-2 text-[11px] font-bold text-emerald-700 hover:text-emerald-800 transition-colors"
+            >
+              <MessageCircle size={13} className="shrink-0" />
+              <span>WhatsApp Support</span>
+            </a>
+          )}
         </div>
       </aside>
 

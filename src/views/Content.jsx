@@ -9,12 +9,12 @@ import { useToast } from '../context/ToastContext';
 import { contentBannerSchema, categorySchema } from '../schemas';
 import { FormError, FormLabel } from '../components/FormField';
 
-const API_URL = import.meta.env.VITE_API_URL || 'https://zamdey-backend.onrender.com/api';
+import { API_URL, BASE_URL } from '../config';
 
 const formatImageUrl = (url) => {
   if (!url) return 'https://placehold.co/600x400';
   if (url.startsWith('http') || url.startsWith('data:')) return url;
-  return `${API_URL.replace('/api', '')}/${url.replace(/\\/g, '/').replace(/^\/+/, '')}`;
+  return `${BASE_URL}/${url.replace(/\\/g, '/').replace(/^\/+/, '')}`;
 };
 
 export default function ContentManager() {
@@ -54,22 +54,36 @@ export default function ContentManager() {
   useEffect(() => { fetchData(); }, []);
 
   const handleDelete = async (type, id) => {
+    const prevPromos = promotions;
+    const prevCats = categories;
+
     if (type === 'promotions') {
       setPromotions(prev => prev.filter(p => p.id !== id));
-      toast.success("Marketing banner removed.", "Banner Deleted");
     } else {
       setCategories(prev => prev.filter(c => c.id !== id));
-      toast.success("Food category removed.", "Category Deleted");
     }
 
     try {
       const token = localStorage.getItem('token');
-      await fetch(`${API_URL}/content/${type}/${id}`, {
+      const res = await fetch(`${API_URL}/content/${type}/${id}`, {
         method: 'DELETE',
         headers: { 'Authorization': `Bearer ${token}` }
       });
+      const data = await res.json().catch(() => ({}));
+      if (!res.ok) {
+        if (type === 'promotions') setPromotions(prevPromos);
+        else setCategories(prevCats);
+        toast.error(data.message || `Failed to delete ${type === 'promotions' ? 'banner' : 'category'}.`, 'Delete Failed');
+        return;
+      }
+      toast.success(
+        type === 'promotions' ? 'Marketing banner removed.' : 'Food category removed.',
+        type === 'promotions' ? 'Banner Deleted' : 'Category Deleted'
+      );
     } catch {
-      // Local removal preserved
+      if (type === 'promotions') setPromotions(prevPromos);
+      else setCategories(prevCats);
+      toast.error('Network error deleting item. Please retry.', 'Connection Error');
     }
   };
 
@@ -327,32 +341,30 @@ function CreatePromoModal({ isOpen, restaurants, onClose, onSuccess }) {
 
     try {
       const token = localStorage.getItem('token');
-      await fetch(`${API_URL}/content/promotions`, {
+      const res = await fetch(`${API_URL}/content/promotions`, {
         method: 'POST',
         headers: { 'Authorization': `Bearer ${token}` },
         body: formData,
       });
 
-      const newPromo = {
-        id: `promo-${Date.now()}`,
+      const data = await res.json().catch(() => ({}));
+      if (!res.ok) {
+        toast.error(data.message || 'Failed to publish marketing banner.', 'Publish Failed');
+        return;
+      }
+
+      const newPromo = data.promotion || data || {
+        id: data.id,
         title: values.title,
         subtitle: values.subtitle,
         color: values.color,
         image_url: previewImage,
       };
 
-      toast.success(`Banner "${values.title}" created successfully!`, "Banner Published");
+      toast.success(`Banner "${values.title}" created successfully!`, 'Banner Published');
       onSuccess(newPromo);
     } catch {
-      const newPromo = {
-        id: `promo-${Date.now()}`,
-        title: values.title,
-        subtitle: values.subtitle,
-        color: values.color,
-        image_url: previewImage,
-      };
-      toast.success(`Banner "${values.title}" saved in preview session.`, "Banner Published");
-      onSuccess(newPromo);
+      toast.error('Network error publishing marketing banner. Please retry.', 'Connection Error');
     }
   };
 
@@ -506,32 +518,30 @@ function CreateCategoryModal({ isOpen, onClose, onSuccess }) {
   const onSubmit = async (values) => {
     try {
       const token = localStorage.getItem('token');
-      await fetch(`${API_URL}/content/categories`, {
+      const res = await fetch(`${API_URL}/content/categories`, {
         method: 'POST',
         headers: { 'Authorization': `Bearer ${token}`, 'Content-Type': 'application/json' },
         body: JSON.stringify(values),
       });
 
-      const newCat = {
-        id: `cat-${Date.now()}`,
+      const data = await res.json().catch(() => ({}));
+      if (!res.ok) {
+        toast.error(data.message || 'Failed to create food category.', 'Create Failed');
+        return;
+      }
+
+      const newCat = data.category || data || {
+        id: data.id,
         name: values.name,
         icon: values.icon,
         color: values.color,
         icon_color: values.icon_color,
       };
 
-      toast.success(`Category "${values.name}" created!`, "Category Added");
+      toast.success(`Category "${values.name}" created!`, 'Category Added');
       onSuccess(newCat);
     } catch {
-      const newCat = {
-        id: `cat-${Date.now()}`,
-        name: values.name,
-        icon: values.icon,
-        color: values.color,
-        icon_color: values.icon_color,
-      };
-      toast.success(`Category "${values.name}" added to session.`, "Category Added");
-      onSuccess(newCat);
+      toast.error('Network error creating category. Please retry.', 'Connection Error');
     }
   };
 

@@ -1,104 +1,204 @@
-import React, { useState, useEffect } from 'react';
-import { Timer, CheckCircle, Package, AlertCircle, ChefHat, RefreshCw, Loader2, Radar, ArrowRight } from 'lucide-react';
+import React, { useState, useEffect, useRef, useCallback } from 'react';
+import { CheckCircle, Package, ChefHat, Loader2, Radar, ArrowRight } from 'lucide-react';
+import { io } from 'socket.io-client';
 import { useToast } from '../../context/ToastContext';
-
-// 🔗 CONFIG: Point this to your backend
-const API_URL = import.meta.env.VITE_API_URL || 'https://zamdey-backend.onrender.com/api';
+import { API_URL, BASE_URL } from '../../config';
 
 export default function Kitchen({ restaurantName }) {
   const toast = useToast();
   const [orders, setOrders] = useState([]);
   const [loading, setLoading] = useState(true);
+  const [socketConnected, setSocketConnected] = useState(false);
 
-  // 🛰️ LIVE SYNC: Pulls active tickets
-  const fetchKitchenRail = async () => {
+  const socketRef = useRef(null);
+  const profileRef = useRef(null);
+
+  const joinVendorRooms = useCallback((socket, prof) => {
+    if (!socket || !prof) return;
+    if (prof.id) {
+      socket.emit('join_profile_room', { role: 'RESTAURANT', profileId: prof.id });
+      socket.emit('join_vendor_room', prof.id);
+    }
+    if (prof.user_id && prof.user_id !== prof.id) {
+      socket.emit('join_profile_room', { role: 'RESTAURANT', profileId: prof.user_id });
+    }
+    if (prof.zone_id) {
+      socket.emit('join_zone_room', String(prof.zone_id));
+    }
+  }, []);
+
+  // 🛰️ LIVE SYNC: Pulls active tickets scoped to this vendor
+  const fetchKitchenRail = useCallback(async () => {
     try {
       const token = localStorage.getItem('token');
-      if (!token) return;
+      if (!token) return null;
 
-      // Ensure this endpoint returns orders up to the 'ACCEPTED' state
-      const res = await fetch(`${API_URL}/orders`, {
+      const res = await fetch(`${API_URL}/restaurant/dashboard`, {
         headers: { 'Authorization': `Bearer ${token}` }
       });
 
       if (res.ok) {
-        const data = await res.json();
-        // 🛡️ Filter for active kitchen and outbound tickets
-        const activeTickets = (data || []).filter(o => 
-             ['PENDING', 'CONFIRMED', 'PREPARING', 'READY_FOR_PICKUP', 'ACCEPTED'].includes(o.status)
+        const dashData = await res.json();
+        const rawOrders = Array.isArray(dashData?.orders) ? dashData.orders : [];
+        const activeTickets = rawOrders.filter((o) =>
+          ['PENDING', 'CONFIRMED', 'PREPARING', 'READY_FOR_PICKUP', 'ACCEPTED'].includes(o.status)
         );
         setOrders(activeTickets);
+        if (dashData?.profile) {
+          const prevZoneId = profileRef.current?.zone_id;
+          profileRef.current = dashData.profile;
+          if (socketRef.current?.connected && prevZoneId !== dashData.profile.zone_id) {
+            joinVendorRooms(socketRef.current, dashData.profile);
+          }
+        }
+        return dashData?.profile || null;
       }
     } catch (error) {
-      console.error("Kitchen Sync Error:", error);
+      console.error('Kitchen Sync Error:', error);
     } finally {
       setLoading(false);
     }
-  };
+    return null;
+  }, [joinVendorRooms]);
 
-  // Poll every 5 seconds for new tickets and state changes (Socket fallback)
+  // Socket.IO + 5s polling fallback
   useEffect(() => {
-    fetchKitchenRail();
-    const interval = setInterval(fetchKitchenRail, 5000); 
-    return () => clearInterval(interval);
-  }, []);
+    let mounted = true;
+    const token = localStorage.getItem('token');
 
-  // ⚡ STATUS UPDATER: Triggers Prep and Broadcasts
+    const socket = io(BASE_URL, {
+      autoConnect: false,
+      auth: token ? { token } : undefined,
+      reconnection: true,
+      reconnectionAttempts: Infinity,
+      reconnectionDelay: 2000,
+      transports: ['websocket', 'polling'],
+    });
+    socketRef.current = socket;
+
+    const refresh = () => {
+      if (mounted) fetchKitchenRail();
+    };
+
+    socket.on('connect', () => {
+      if (!mounted) return;
+      setSocketConnected(true);
+      if (profileRef.current) {
+        joinVendorRooms(socket, profileRef.current);
+      }
+      fetchKitchenRail();
+    });
+
+    socket.on('disconnect', () => {
+      if (mounted) setSocketConnected(false);
+    });
+
+    socket.on('kitchen_wake_up', refresh);
+    socket.on('new_notification', refresh);
+    socket.on('broadcast_removed', refresh);
+    socket.on('handshake_complete', refresh);
+    socket.on('order_revoked', refresh);
+
+    const init = async () => {
+      const prof = await fetchKitchenRail();
+      if (prof && mounted) {
+        socket.connect();
+      }
+    };
+    init();
+
+    const interval = setInterval(fetchKitchenRail, 5000);
+    return () => {
+      mounted = false;
+      clearInterval(interval);
+      socket.off('connect');
+      socket.off('disconnect');
+      socket.off('kitchen_wake_up', refresh);
+      socket.off('new_notification', refresh);
+      socket.off('broadcast_removed', refresh);
+      socket.off('handshake_complete', refresh);
+      socket.off('order_revoked', refresh);
+      socket.disconnect();
+    };
+  }, [fetchKitchenRail, joinVendorRooms]);
+
+  // ⚡ STATUS UPDATER: Triggers Prep and FleetPulse Broadcasts
   const updateStatus = async (orderId, newStatus) => {
     const prevOrders = [...orders];
-    setOrders(prev => prev.map(o => o.id === orderId ? { ...o, status: newStatus } : o));
+    setOrders((prev) => prev.map((o) => (o.id === orderId ? { ...o, status: newStatus } : o)));
 
     try {
       const token = localStorage.getItem('token');
-      const res = await fetch(`${API_URL}/orders/${orderId}/status`, {
-        method: 'PATCH',
-        headers: { 
-            'Content-Type': 'application/json',
-            'Authorization': `Bearer ${token}`
-        },
-        body: JSON.stringify({ status: newStatus })
-      });
+      const headers = {
+        'Content-Type': 'application/json',
+        'Authorization': `Bearer ${token}`,
+      };
+      const body = JSON.stringify({ status: newStatus });
+
+      // Use /restaurant/orders/:id/status for READY_FOR_PICKUP so backend emits both zone and global broadcasts
+      const primaryUrl =
+        newStatus === 'READY_FOR_PICKUP'
+          ? `${API_URL}/restaurant/orders/${orderId}/status`
+          : `${API_URL}/orders/${orderId}/status`;
+
+      let res = await fetch(primaryUrl, { method: 'PATCH', headers, body });
+
+      if (!res.ok && newStatus === 'READY_FOR_PICKUP' && (res.status === 404 || res.status === 405)) {
+        res = await fetch(`${API_URL}/orders/${orderId}/status`, { method: 'PATCH', headers, body });
+      }
 
       if (!res.ok) {
         const errData = await res.json().catch(() => ({}));
         throw new Error(errData.message || errData.error || 'Server rejected status update');
       }
 
-      toast.info(`Ticket status updated to ${newStatus}.`, "Kitchen Station");
-      setTimeout(fetchKitchenRail, 500); 
+      if (newStatus === 'READY_FOR_PICKUP') {
+        toast.success('Order marked ready and broadcasted to zone riders.', 'Broadcast Active');
+      } else {
+        toast.info(`Ticket status updated to ${newStatus}.`, 'Kitchen Station');
+      }
+      setTimeout(fetchKitchenRail, 400);
     } catch (error) {
       setOrders(prevOrders);
-      toast.error(error.message || `Failed to update ticket to ${newStatus}.`, "Kitchen Station");
+      toast.error(error.message || `Failed to update ticket to ${newStatus}.`, 'Kitchen Station');
     }
   };
 
   // 🤝 OPERATION FLEETPULSE: The Vendor Handshake
   const handleHandover = async (orderId) => {
-    setOrders(prev => prev.filter(o => o.id !== orderId)); 
-    toast.success("Meal handed over to rider! Out for delivery.", "Handover Recorded");
+    const prevOrders = [...orders];
+    setOrders((prev) => prev.filter((o) => o.id !== orderId));
 
     try {
       const token = localStorage.getItem('token');
-      await fetch(`${API_URL}/orders/${orderId}/handshake`, {
+      const res = await fetch(`${API_URL}/orders/${orderId}/handshake`, {
         method: 'POST',
         headers: { 'Authorization': `Bearer ${token}` }
       });
-      setTimeout(fetchKitchenRail, 500);
+
+      if (!res.ok) {
+        const errData = await res.json().catch(() => ({}));
+        throw new Error(errData.error || errData.message || 'Handshake failed');
+      }
+
+      toast.success('Meal handed over to rider! Out for delivery.', 'Handover Recorded');
+      setTimeout(fetchKitchenRail, 400);
     } catch (error) {
-      // Local removal preserved
+      setOrders(prevOrders);
+      toast.error(error.message || 'Failed to record handover. Please retry.', 'Handover Error');
     }
   };
 
   // Grouping logic
-  const pendingOrders = orders.filter(o => o.status === 'PENDING' || o.status === 'CONFIRMED');
-  const preparingOrders = orders.filter(o => o.status === 'PREPARING');
-  const readyOrders = orders.filter(o => o.status === 'READY_FOR_PICKUP');
-  const acceptedOrders = orders.filter(o => o.status === 'ACCEPTED');
+  const pendingOrders = orders.filter((o) => o.status === 'PENDING' || o.status === 'CONFIRMED');
+  const preparingOrders = orders.filter((o) => o.status === 'PREPARING');
+  const readyOrders = orders.filter((o) => o.status === 'READY_FOR_PICKUP');
+  const acceptedOrders = orders.filter((o) => o.status === 'ACCEPTED');
 
   if (loading) return (
     <div className="flex h-96 items-center justify-center flex-col">
-       <Loader2 className="animate-spin text-slate-300 mb-4" size={40} />
-       <p className="text-xs font-bold text-slate-400 uppercase tracking-widest">Loading Kitchen Rail...</p>
+      <Loader2 className="animate-spin text-slate-300 mb-4" size={40} />
+      <p className="text-xs font-bold text-slate-400 uppercase tracking-widest">Loading Kitchen Rail...</p>
     </div>
   );
 
@@ -116,9 +216,15 @@ export default function Kitchen({ restaurantName }) {
           </p>
         </div>
         <div className="flex items-center gap-3">
-          <div className="bg-emerald-50 text-emerald-600 px-3.5 sm:px-4 py-2 rounded-lg border border-emerald-100 flex items-center gap-2">
-            <div className="w-2 h-2 rounded-full bg-emerald-500 animate-pulse" />
-            <span className="text-[9px] font-black uppercase tracking-widest">Live Connection</span>
+          <div className={`px-3.5 sm:px-4 py-2 rounded-lg border flex items-center gap-2 ${
+            socketConnected
+              ? 'bg-emerald-50 text-emerald-600 border-emerald-100'
+              : 'bg-amber-50 text-amber-600 border-amber-100'
+          }`}>
+            <div className={`w-2 h-2 rounded-full ${socketConnected ? 'bg-emerald-500 animate-pulse' : 'bg-amber-500'}`} />
+            <span className="text-[9px] font-black uppercase tracking-widest">
+              {socketConnected ? 'Live Connection' : 'Syncing Polling'}
+            </span>
           </div>
         </div>
       </div>
@@ -132,7 +238,7 @@ export default function Kitchen({ restaurantName }) {
           </h3>
           
           {/* COMBINE PENDING & PREPARING FOR MAIN RAIL */}
-          {[...pendingOrders, ...preparingOrders].map(order => (
+          {[...pendingOrders, ...preparingOrders].map((order) => (
             <div key={order.id} className="bg-white border-2 border-slate-900 rounded-xl p-4 sm:p-6 shadow-[3px_3px_0px_0px_rgba(15,23,42,1)] sm:shadow-[4px_4px_0px_0px_rgba(15,23,42,1)] relative overflow-hidden">
               <div className="flex justify-between items-start mb-4 sm:mb-6 gap-2">
                 <div className="min-w-0">
@@ -142,7 +248,7 @@ export default function Kitchen({ restaurantName }) {
                   </h4>
                   <div className="mt-2 text-xs sm:text-sm text-slate-600 space-y-0.5">
                     {order.items?.map((i, idx) => (
-                        <div key={idx}><span className="font-bold">{i.quantity}x</span> {i.menu_item?.name}</div>
+                      <div key={idx}><span className="font-bold">{i.quantity}x</span> {i.menu_item?.name}</div>
                     ))}
                   </div>
                 </div>
@@ -158,14 +264,14 @@ export default function Kitchen({ restaurantName }) {
                 {order.status === 'PENDING' || order.status === 'CONFIRMED' ? (
                   <button 
                     onClick={() => updateStatus(order.id, 'PREPARING')}
-                    className="flex-1 bg-slate-900 text-white py-3.5 sm:py-4 rounded-lg font-black text-xs uppercase tracking-widest hover:bg-black transition-all min-h-[44px]"
+                    className="flex-1 bg-slate-900 text-white py-3.5 sm:py-4 rounded-lg font-black text-xs uppercase tracking-widest hover:bg-black transition-all min-h-[44px] cursor-pointer"
                   >
                     Start Preparing
                   </button>
                 ) : (
                   <button 
                     onClick={() => updateStatus(order.id, 'READY_FOR_PICKUP')}
-                    className="flex-1 bg-indigo-600 text-white py-3.5 sm:py-4 rounded-lg font-black text-xs uppercase tracking-widest hover:bg-indigo-700 transition-all flex items-center justify-center gap-2 min-h-[44px]"
+                    className="flex-1 bg-indigo-600 text-white py-3.5 sm:py-4 rounded-lg font-black text-xs uppercase tracking-widest hover:bg-indigo-700 transition-all flex items-center justify-center gap-2 min-h-[44px] cursor-pointer"
                   >
                     <CheckCircle size={16} /> Mark as Ready (Broadcast)
                   </button>
@@ -188,7 +294,7 @@ export default function Kitchen({ restaurantName }) {
           </h3>
           
           {/* PHASE 1: BROADCASTING */}
-          {readyOrders.map(order => (
+          {readyOrders.map((order) => (
             <div key={order.id} className="bg-slate-50 border border-indigo-200 rounded-xl p-5 flex items-center justify-between shadow-inner">
               <div className="flex items-center gap-4">
                 <div className="w-10 h-10 bg-indigo-100 rounded-lg flex items-center justify-center text-indigo-500 shadow-sm border border-indigo-200 relative overflow-hidden">
@@ -203,7 +309,7 @@ export default function Kitchen({ restaurantName }) {
           ))}
 
           {/* PHASE 2: CLAIMED & AWAITING HANDOVER */}
-          {acceptedOrders.map(order => (
+          {acceptedOrders.map((order) => (
             <div key={order.id} className="bg-emerald-50 border border-emerald-200 rounded-xl p-5 flex flex-col gap-4 shadow-sm">
               <div className="flex items-center justify-between">
                 <div className="flex items-center gap-4">
@@ -222,7 +328,7 @@ export default function Kitchen({ restaurantName }) {
               {/* THE HANDSHAKE BUTTON */}
               <button 
                 onClick={() => handleHandover(order.id)}
-                className="w-full bg-emerald-600 text-white py-3 rounded-lg font-black text-xs uppercase tracking-widest hover:bg-emerald-700 transition-all flex items-center justify-center gap-2"
+                className="w-full bg-emerald-600 text-white py-3 rounded-lg font-black text-xs uppercase tracking-widest hover:bg-emerald-700 transition-all flex items-center justify-center gap-2 cursor-pointer"
               >
                 Handed to Rider <ArrowRight size={14} />
               </button>
@@ -230,9 +336,9 @@ export default function Kitchen({ restaurantName }) {
           ))}
 
           {readyOrders.length === 0 && acceptedOrders.length === 0 && (
-             <div className="py-12 text-center border border-slate-100 rounded-xl bg-slate-50 opacity-50">
-               <p className="text-[10px] font-black uppercase tracking-widest text-slate-400">Dispatch Queue Clear</p>
-             </div>
+            <div className="py-12 text-center border border-slate-100 rounded-xl bg-slate-50 opacity-50">
+              <p className="text-[10px] font-black uppercase tracking-widest text-slate-400">Dispatch Queue Clear</p>
+            </div>
           )}
         </div>
 

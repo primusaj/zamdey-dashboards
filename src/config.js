@@ -1,20 +1,37 @@
-export const API_URL = import.meta.env.VITE_API_URL || 'https://zamdey-backend.onrender.com/api';
-export const BASE_URL = import.meta.env.VITE_API_URL?.replace(/\/api\/?$/, '') || 'https://zamdey-backend.onrender.com';
+const DEFAULT_BACKEND_ORIGIN = 'https://zamdey-backend.onrender.com';
+
+const useDevProxy =
+  !import.meta.env.VITE_API_URL &&
+  import.meta.env.DEV &&
+  typeof window !== 'undefined' &&
+  window.location.hostname !== 'localhost' &&
+  window.location.hostname !== '127.0.0.1';
+
+export const API_URL =
+  import.meta.env.VITE_API_URL || (useDevProxy ? '/api' : `${DEFAULT_BACKEND_ORIGIN}/api`);
+
+export const BASE_URL =
+  import.meta.env.VITE_API_URL?.replace(/\/api\/?$/, '') || DEFAULT_BACKEND_ORIGIN;
 
 export const DEFAULT_ZONES = [
-  { id: 'zone-douala-1', name: 'Douala - Akwa / Bonanjo', base_price: 1000, is_active: true, status: 'Active', risk: 'Low' },
-  { id: 'zone-douala-2', name: 'Douala - Bonamoussadi / Makepe', base_price: 1200, is_active: true, status: 'Active', risk: 'Low' },
-  { id: 'zone-douala-3', name: 'Douala - Bonaberi', base_price: 1500, is_active: true, status: 'Active', risk: 'Low' },
-  { id: 'zone-yaounde-1', name: 'Yaoundé - Bastos / Centre', base_price: 1000, is_active: true, status: 'Active', risk: 'Low' },
-  { id: 'zone-yaounde-2', name: 'Yaoundé - Omnisports / Essos', base_price: 1200, is_active: true, status: 'Active', risk: 'Low' },
-  { id: 'zone-buea-1', name: 'Buea - Molyko / Clerks Quarter', base_price: 800, is_active: true, status: 'Active', risk: 'Low' },
-  { id: 'zone-bamenda-1', name: 'Bamenda - Commercial Avenue', base_price: 1000, is_active: true, status: 'Active', risk: 'Low' },
+  { id: 'zone-douala-1', name: 'Douala - Akwa / Bonanjo', base_price: 1000, is_active: true, status: 'Active', risk: 'Low', _isFallback: true },
+  { id: 'zone-douala-2', name: 'Douala - Bonamoussadi / Makepe', base_price: 1200, is_active: true, status: 'Active', risk: 'Low', _isFallback: true },
+  { id: 'zone-douala-3', name: 'Douala - Bonaberi', base_price: 1500, is_active: true, status: 'Active', risk: 'Low', _isFallback: true },
+  { id: 'zone-yaounde-1', name: 'Yaoundé - Bastos / Centre', base_price: 1000, is_active: true, status: 'Active', risk: 'Low', _isFallback: true },
+  { id: 'zone-yaounde-2', name: 'Yaoundé - Omnisports / Essos', base_price: 1200, is_active: true, status: 'Active', risk: 'Low', _isFallback: true },
+  { id: 'zone-buea-1', name: 'Buea - Molyko / Clerks Quarter', base_price: 800, is_active: true, status: 'Active', risk: 'Low', _isFallback: true },
+  { id: 'zone-bamenda-1', name: 'Bamenda - Commercial Avenue', base_price: 1000, is_active: true, status: 'Active', risk: 'Low', _isFallback: true },
 ];
 
-export async function fetchSafeZones() {
+export function hasRealZones(zones) {
+  return Array.isArray(zones) && zones.length > 0 && zones.some((z) => z?.id && !z._isFallback && !String(z.id).startsWith('zone-'));
+}
+
+export async function fetchLiveZones() {
   try {
     const controller = new AbortController();
-    const timeoutId = setTimeout(() => controller.abort(), 5000);
+    // Allow sufficient time for Render cold start (~15-20s)
+    const timeoutId = setTimeout(() => controller.abort(), 25000);
     const res = await fetch(`${API_URL}/zones`, { signal: controller.signal });
     clearTimeout(timeoutId);
     if (res.ok) {
@@ -24,7 +41,103 @@ export async function fetchSafeZones() {
       }
     }
   } catch {
-    // Graceful fallback without throwing or logging console error
+    // Graceful fallback without throwing
   }
-  return DEFAULT_ZONES;
+  return null;
 }
+
+export async function fetchSafeZones() {
+  const live = await fetchLiveZones();
+  return live || DEFAULT_ZONES;
+}
+
+export const PLATFORM_SETTINGS_STORAGE_KEY = 'zamdey_platform_settings';
+export const PLATFORM_SETTINGS_CHANNEL = 'zamdey_platform_settings';
+
+export function formatWhatsAppDigits(value) {
+  const digits = String(value || '').replace(/\D/g, '');
+  if (!digits) return '';
+  if (digits.length === 9 && digits.startsWith('6')) {
+    return `237${digits}`;
+  }
+  return digits;
+}
+
+export function getWhatsAppHref(value) {
+  const clean = formatWhatsAppDigits(value);
+  return clean ? `https://wa.me/${clean}` : '#';
+}
+
+export function normalizePlatformSettings(raw) {
+  if (!raw || typeof raw !== 'object') return null;
+  const source = raw.settings || raw.contacts || raw;
+  const support_phone = source.support_phone || source.phone || '';
+  const support_whatsapp = source.support_whatsapp || source.whatsapp || '';
+  if (!support_phone && !support_whatsapp) return null;
+  return {
+    id: source.id || raw.id || null,
+    support_phone: String(support_phone).trim(),
+    support_whatsapp: formatWhatsAppDigits(support_whatsapp) || String(support_whatsapp).trim(),
+    updated_at: source.updated_at || new Date().toISOString(),
+  };
+}
+
+export function getCachedPlatformSettings() {
+  try {
+    const raw = localStorage.getItem(PLATFORM_SETTINGS_STORAGE_KEY);
+    return raw ? normalizePlatformSettings(JSON.parse(raw)) : null;
+  } catch {
+    return null;
+  }
+}
+
+export function broadcastPlatformSettings(settings) {
+  const normalized = normalizePlatformSettings(settings);
+  if (!normalized) return null;
+  try {
+    localStorage.setItem(PLATFORM_SETTINGS_STORAGE_KEY, JSON.stringify(normalized));
+  } catch {
+    // Ignore storage quota errors
+  }
+  try {
+    if (typeof BroadcastChannel !== 'undefined') {
+      const channel = new BroadcastChannel(PLATFORM_SETTINGS_CHANNEL);
+      channel.postMessage(normalized);
+      channel.close();
+    }
+  } catch {
+    // BroadcastChannel unavailable
+  }
+  return normalized;
+}
+
+export async function fetchPlatformSettings(token, isAdmin = false) {
+  const endpoints = isAdmin && token
+    ? [`${API_URL}/admin/settings`, `${API_URL}/auth/support`]
+    : [`${API_URL}/auth/support`];
+
+  for (const url of endpoints) {
+    try {
+      const headers = url.includes('/admin/settings') && token
+        ? { Authorization: `Bearer ${token}` }
+        : undefined;
+      const res = await fetch(url, { headers, cache: 'no-store' });
+      if (!res.ok) continue;
+      const json = await res.json();
+      const normalized = normalizePlatformSettings(json);
+      if (normalized) {
+        try {
+          localStorage.setItem(PLATFORM_SETTINGS_STORAGE_KEY, JSON.stringify(normalized));
+        } catch {
+          // Ignore storage error
+        }
+        return normalized;
+      }
+    } catch {
+      // Try next endpoint
+    }
+  }
+
+  return getCachedPlatformSettings();
+}
+

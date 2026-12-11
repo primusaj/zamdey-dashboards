@@ -41,7 +41,16 @@ import RiderDashboard from './views/rider/RiderDashboard';
 import RiderEarnings from './views/rider/RiderEarnings'; 
 
 // 🔗 CONFIG
-import { API_URL, DEFAULT_ZONES, fetchSafeZones } from './config';
+import {
+  API_URL,
+  DEFAULT_ZONES,
+  PLATFORM_SETTINGS_CHANNEL,
+  PLATFORM_SETTINGS_STORAGE_KEY,
+  fetchLiveZones,
+  fetchPlatformSettings,
+  getCachedPlatformSettings,
+  normalizePlatformSettings,
+} from './config';
 
 export default function App() {
   
@@ -83,7 +92,7 @@ export default function App() {
   // 🌍 GLOBAL STATE
   const [locations, setLocations] = useState(DEFAULT_ZONES);
   const [restaurantsList, setRestaurantsList] = useState([]); 
-  const [platformSettings, setPlatformSettings] = useState(null); // 🚨 NEW: Global Settings State
+  const [platformSettings, setPlatformSettings] = useState(() => getCachedPlatformSettings());
   const [loading, setLoading] = useState(false);
 
   // 💾 SAVE VIEW
@@ -107,53 +116,100 @@ export default function App() {
   // 🔄 SYNC DATA
   useEffect(() => {
     if (user && user.token) {
+      let isMounted = true;
       const fetchGlobalData = async () => {
         setLoading(true);
         try {
           // 1. Fetch Zones
           try {
-            const zonesData = await fetchSafeZones();
-            if (zonesData && zonesData.length > 0) setLocations(zonesData);
+            const zonesData = await fetchLiveZones();
+            if (isMounted && zonesData && zonesData.length > 0) setLocations(zonesData);
           } catch {
             // Keep default locations
           }
 
           // 2. Fetch Admin-Only Global Resources
           if (user.role === 'admin') {
-            const [restRes, settingsRes] = await Promise.all([
+            const [restRes, settingsData] = await Promise.all([
               fetch(`${API_URL}/admin/restaurants`, {
                 headers: { 'Authorization': `Bearer ${user.token}` }
               }),
-              fetch(`${API_URL}/admin/settings`, {
-                headers: { 'Authorization': `Bearer ${user.token}` }
-              })
+              fetchPlatformSettings(user.token, true),
             ]);
 
-            if (restRes.ok) {
+            if (isMounted && restRes.ok) {
               const restData = await restRes.json();
               if (Array.isArray(restData)) setRestaurantsList(restData);
             }
-            if (settingsRes.ok) {
-              const settingsData = await settingsRes.json();
+            if (isMounted && settingsData) {
               setPlatformSettings(settingsData);
             }
           } else {
-            // Public platform settings for vendor/rider portals
-            const settingsRes = await fetch(`${API_URL}/platform/settings`);
-            if (settingsRes.ok) {
-              const settingsData = await settingsRes.json();
+            const settingsData = await fetchPlatformSettings(user.token, false);
+            if (isMounted && settingsData) {
               setPlatformSettings(settingsData);
             }
           }
-
         } catch (error) {
           console.error("⚠️ Sync Warning:", error);
         } finally {
-          setLoading(false);
+          if (isMounted) setLoading(false);
         }
       };
       fetchGlobalData();
+      return () => {
+        isMounted = false;
+      };
     }
+  }, [user]);
+
+  // 📡 KEEP PLATFORM SUPPORT SETTINGS IN SYNC ACROSS TABS & SESSIONS
+  useEffect(() => {
+    if (!user?.token) return undefined;
+
+    const refreshSettings = async () => {
+      const latest = await fetchPlatformSettings(user.token, user.role === 'admin');
+      if (latest) setPlatformSettings(latest);
+    };
+
+    const handleStorage = (event) => {
+      if (event.key === PLATFORM_SETTINGS_STORAGE_KEY && event.newValue) {
+        try {
+          const parsed = normalizePlatformSettings(JSON.parse(event.newValue));
+          if (parsed) setPlatformSettings(parsed);
+        } catch {
+          // Ignore malformed payload
+        }
+      }
+    };
+
+    const handleVisibilityOrFocus = () => {
+      if (document.visibilityState === 'visible') {
+        refreshSettings();
+      }
+    };
+
+    let channel = null;
+    if (typeof BroadcastChannel !== 'undefined') {
+      channel = new BroadcastChannel(PLATFORM_SETTINGS_CHANNEL);
+      channel.onmessage = (event) => {
+        const parsed = normalizePlatformSettings(event.data);
+        if (parsed) setPlatformSettings(parsed);
+      };
+    }
+
+    window.addEventListener('storage', handleStorage);
+    window.addEventListener('focus', handleVisibilityOrFocus);
+    document.addEventListener('visibilitychange', handleVisibilityOrFocus);
+    const interval = setInterval(refreshSettings, 60000);
+
+    return () => {
+      window.removeEventListener('storage', handleStorage);
+      window.removeEventListener('focus', handleVisibilityOrFocus);
+      document.removeEventListener('visibilitychange', handleVisibilityOrFocus);
+      clearInterval(interval);
+      if (channel) channel.close();
+    };
   }, [user]);
 
   // 🔑 LOGIN
@@ -188,21 +244,21 @@ export default function App() {
     // 🏍️ RIDER LOGIC
     if (role === 'rider') {
       switch (activeView) {
-        case 'Dashboard': return <RiderDashboard riderName={identity} user={user} platformSettings={platformSettings} />;
+        case 'Dashboard': return <RiderDashboard riderName={identity} user={user} platformSettings={platformSettings} zones={locations} />;
         case 'Earnings':  return <RiderEarnings riderName={identity} user={user} />;
-        default:          return <RiderDashboard riderName={identity} user={user} />;
+        default:          return <RiderDashboard riderName={identity} user={user} platformSettings={platformSettings} zones={locations} />;
       }
     }
 
     // 🍳 VENDOR LOGIC
     if (role === 'vendor') {
       switch (activeView) {
-        case 'Dashboard': return <RestaurantDashboard restaurantName={identity} user={user} />;
+        case 'Dashboard': return <RestaurantDashboard restaurantName={identity} user={user} zones={locations} />;
         case 'Inventory': return <Inventory restaurantName={identity} user={user} />;
         case 'Sales':     return <Sales restaurantName={identity} restaurants={restaurantsList} user={user} />;
-        case 'Kitchen':   return <Kitchen restaurantName={identity} user={user} />;
+        case 'Kitchen':   return <Kitchen restaurantName={identity} user={user} zones={locations} />;
         case 'Settings':  return <RestaurantSettings restaurantName={identity} zones={locations} user={user} />;
-        default:          return <RestaurantDashboard restaurantName={identity} user={user} />;
+        default:          return <RestaurantDashboard restaurantName={identity} user={user} zones={locations} />;
       }
     }
 
@@ -220,7 +276,12 @@ export default function App() {
         case 'Customers':    return <Customers />;
         case 'Complaints':   return <Complaints />;
         case 'Reassignment': return <Reassignment />;
-        case 'Settings':     return <AdminSettings />; 
+        case 'Settings':     return (
+                               <AdminSettings
+                                 platformSettings={platformSettings}
+                                 onSettingsUpdated={(updated) => setPlatformSettings(updated)}
+                               />
+                             );
         case 'Content':      return <ContentManager />; // 🚀 NEW: WIRED UP THE CONTENT MANAGER!
         default:             return <Analytics restaurants={restaurantsList} locations={locations} />;
       }
