@@ -1,64 +1,58 @@
-import React, { useState, useEffect, useMemo } from 'react';
-import { useForm } from 'react-hook-form';
-import { zodResolver } from '@hookform/resolvers/zod';
-import { z } from 'zod';
-import { 
-  Wallet, TrendingUp, History, Calendar, CheckCircle2, 
-  Loader2, ShieldCheck, X, Banknote, Smartphone, AlertCircle 
+import React, { useState, useEffect } from 'react';
+import {
+  Wallet,
+  History,
+  CheckCircle2,
+  Loader2,
+  ShieldCheck,
+  Smartphone,
 } from 'lucide-react';
 import { useToast } from '../../context/ToastContext';
-import { momoNumberRegex } from '../../schemas';
-import { FormError, FormLabel } from '../../components/FormField';
-
-const API_URL = import.meta.env.VITE_API_URL || 'https://zamdey-backend.onrender.com/api';
+import { API_URL } from '../../config';
 
 export default function RiderEarnings() {
   const toast = useToast();
   const [rider, setRider] = useState(null);
   const [history, setHistory] = useState([]);
   const [loading, setLoading] = useState(true);
-  const [isPayoutModalOpen, setIsPayoutModalOpen] = useState(false);
-
-  const fetchEarnings = async () => {
-    try {
-      const token = localStorage.getItem('token');
-      if (!token) return;
-      const headers = { Authorization: `Bearer ${token}` };
-
-      const res = await fetch(`${API_URL}/rider/dashboard`, { headers });
-
-      if (res.ok) {
-        const data = await res.json();
-        if (data.profile) setRider(data.profile);
-        if (Array.isArray(data.orders)) {
-          setHistory(data.orders.filter(o => o.status === 'DELIVERED'));
-          return;
-        }
-      }
-
-      // Fallback to /rider/profile and /rider/orders if /rider/dashboard is unavailable
-      const [profileRes, ordersRes] = await Promise.all([
-        fetch(`${API_URL}/rider/profile`, { headers }),
-        fetch(`${API_URL}/rider/orders`, { headers }),
-      ]);
-
-      if (profileRes.ok) {
-        const profileData = await profileRes.json();
-        setRider(profileData);
-      }
-      if (ordersRes.ok) {
-        const ordersData = await ordersRes.json();
-        const list = Array.isArray(ordersData) ? ordersData : (ordersData?.orders || []);
-        setHistory(list.filter(o => o.status === 'DELIVERED'));
-      }
-    } catch (error) {
-      console.error("Earnings error:", error);
-    } finally {
-      setLoading(false);
-    }
-  };
 
   useEffect(() => {
+    const fetchEarnings = async () => {
+      try {
+        const token = localStorage.getItem('token');
+        if (!token) {
+          setLoading(false);
+          return;
+        }
+        const headers = { Authorization: `Bearer ${token}` };
+
+        const profileRes = await fetch(`${API_URL}/rider/profile`, { headers });
+        if (profileRes.ok) {
+          const profileData = await profileRes.json();
+          setRider(profileData);
+
+          const fullName = profileData?.user?.full_name;
+          const ordersUrl = fullName
+            ? `${API_URL}/orders?rider=${encodeURIComponent(fullName)}&status=DELIVERED`
+            : `${API_URL}/orders?status=DELIVERED`;
+
+          const ordersRes = await fetch(ordersUrl, { headers });
+          if (ordersRes.ok) {
+            const ordersData = await ordersRes.json();
+            const list = Array.isArray(ordersData) ? ordersData : [];
+            const myDelivered = list.filter(
+              (o) => o.status === 'DELIVERED' && (!o.rider_id || o.rider_id === profileData.id)
+            );
+            setHistory(myDelivered);
+          }
+        }
+      } catch (error) {
+        console.error('Earnings sync error:', error);
+      } finally {
+        setLoading(false);
+      }
+    };
+
     fetchEarnings();
   }, []);
 
@@ -66,278 +60,133 @@ export default function RiderEarnings() {
 
   if (loading) {
     return (
-      <div className="h-screen flex items-center justify-center">
-        <Loader2 className="animate-spin text-slate-900" size={32} />
+      <div className="h-64 flex items-center justify-center">
+        <Loader2 className="animate-spin text-slate-900" size={28} />
       </div>
     );
   }
 
   return (
-    <div className="max-w-[480px] mx-auto space-y-5 sm:space-y-6 pb-24 px-3 sm:px-4 font-sans pt-4 sm:pt-6">
-      
+    <div className="max-w-[520px] mx-auto space-y-5 sm:space-y-6 pb-24 px-1 sm:px-4 font-sans pt-2">
       {/* WALLET */}
-      <div className="bg-slate-900 p-6 sm:p-8 rounded-3xl sm:rounded-[40px] text-white shadow-2xl relative overflow-hidden">
+      <div className="bg-slate-900 p-6 sm:p-8 rounded-3xl text-white shadow-xl relative overflow-hidden">
         <div className="flex justify-between items-start mb-4">
-          <p className="text-[10px] font-black uppercase tracking-[0.2em] text-slate-400">Total Balance</p>
+          <p className="text-[11px] font-bold uppercase tracking-wider text-slate-400">
+            Total Balance
+          </p>
           <div className="bg-emerald-500/20 p-2 rounded-full">
-            <Wallet size={20} className="text-emerald-400"/>
+            <Wallet size={20} className="text-emerald-400" />
           </div>
         </div>
-        <h3 className="text-3xl sm:text-4xl font-black italic tracking-tighter mb-2">
+        <h3 className="text-3xl sm:text-4xl font-extrabold tabular-nums tracking-tight mb-2">
           {walletBalance.toLocaleString()} FRS
         </h3>
-        <p className="text-[10px] text-slate-400 mb-6">Available for instant mobile payout</p>
-        
-        <button 
+        <p className="text-xs text-slate-400 mb-5">
+          Disbursed by Zamdey Payroll to your registered Mobile Money account
+        </p>
+
+        {rider?.momo_number && (
+          <div className="bg-white/10 border border-white/10 rounded-xl p-3.5 mb-5 flex items-center justify-between gap-3">
+            <div className="flex items-center gap-2.5 min-w-0">
+              <Smartphone size={16} className="text-emerald-400 shrink-0" />
+              <div className="min-w-0">
+                <p className="text-xs font-bold text-white truncate">
+                  {rider.momo_provider || 'MoMo'} · {rider.momo_number}
+                </p>
+                {rider.momo_account_name && (
+                  <p className="text-[11px] text-slate-300 truncate">
+                    {rider.momo_account_name}
+                  </p>
+                )}
+              </div>
+            </div>
+            <span className="text-[11px] font-semibold text-emerald-300 shrink-0">
+              Verified
+            </span>
+          </div>
+        )}
+
+        <button
           type="button"
           onClick={() => {
             if (walletBalance < 1000) {
-              toast.info("Minimum withdrawal threshold is 1,000 FRS. Complete more deliveries to request a payout.", "Balance Under 1,000 FRS");
+              toast.info(
+                'Minimum payout threshold is 1,000 FRS. Complete more deliveries to qualify.',
+                'Balance Under 1,000 FRS'
+              );
               return;
             }
-            setIsPayoutModalOpen(true);
+            if (!rider?.momo_number) {
+              toast.warning(
+                'No Mobile Money number is linked to your rider profile. Contact Admin support to update it.',
+                'MoMo Required'
+              );
+              return;
+            }
+            toast.info(
+              `Your balance of ${walletBalance.toLocaleString()} FRS is queued for the next Payroll disbursement to ${rider.momo_provider || 'MoMo'} (${rider.momo_number}).`,
+              'Payroll Schedule'
+            );
           }}
-          className="w-full bg-white text-slate-900 py-3.5 rounded-xl font-black uppercase tracking-widest text-xs hover:bg-emerald-50 transition-colors min-h-[44px] cursor-pointer shadow-md hover:shadow-lg active:scale-95"
+          className="w-full bg-white text-slate-900 py-3.5 rounded-xl font-bold text-xs uppercase tracking-wider hover:bg-emerald-50 transition-colors min-h-[44px] cursor-pointer"
         >
-          Request Payout
+          Check Payout Status
         </button>
 
-        <div className="flex items-center gap-2 mt-6 justify-center opacity-50">
-          <ShieldCheck size={10} className="text-emerald-400" />
-          <span className="text-[8px] font-black uppercase tracking-wider">Disbursed via MTN & Orange MoMo</span>
+        <div className="flex items-center gap-2 mt-5 justify-center opacity-70">
+          <ShieldCheck size={12} className="text-emerald-400" />
+          <span className="text-[11px] font-medium">
+            Disbursed via MTN MoMo &amp; Orange Money
+          </span>
         </div>
       </div>
 
       {/* HISTORY */}
-      <div className="space-y-4">
-        <h4 className="text-[11px] font-black text-slate-900 uppercase tracking-widest flex items-center gap-2 px-2">
-          <History size={14} className="text-slate-400" /> Recent Completed Deliveries
+      <div className="space-y-3.5">
+        <h4 className="text-xs font-bold text-slate-900 uppercase tracking-wider flex items-center gap-2 px-1">
+          <History size={14} className="text-slate-400" /> Completed Deliveries ({history.length})
         </h4>
 
         {history.length > 0 ? (
-          history.map(order => (
-            <div key={order.id} className="bg-white border border-slate-200 rounded-2xl p-5 flex justify-between items-center shadow-sm hover:border-slate-300 transition-colors">
-              <div className="flex items-center gap-4">
-                <div className="w-10 h-10 bg-emerald-50 rounded-full flex items-center justify-center text-emerald-600">
+          history.map((order) => (
+            <div
+              key={order.id}
+              className="bg-white border border-slate-200 rounded-2xl p-4 sm:p-5 flex justify-between items-center shadow-sm"
+            >
+              <div className="flex items-center gap-3.5 min-w-0">
+                <div className="w-10 h-10 bg-emerald-50 rounded-full flex items-center justify-center text-emerald-600 shrink-0">
                   <CheckCircle2 size={18} />
                 </div>
-                <div>
-                  <p className="text-xs font-black text-slate-900 uppercase truncate max-w-[120px]">
-                    {order.restaurant?.restaurant_name || order.restaurant_name || "Delivery"}
+                <div className="min-w-0">
+                  <p className="text-xs font-bold text-slate-900 truncate max-w-[180px]">
+                    {typeof order.restaurant === 'string'
+                      ? order.restaurant
+                      : order.restaurant?.restaurant_name ||
+                        order.restaurant_name ||
+                        'Delivery'}
                   </p>
-                  <p className="text-[9px] font-bold text-slate-400 uppercase tracking-widest">
-                    Ticket #{order.ticket_number || order.ticket || order.id?.slice(0, 6)}
+                  <p className="text-[11px] font-mono text-slate-500">
+                    #{order.ticket_number || order.ticket || order.id?.slice(0, 8)}
                   </p>
                 </div>
               </div>
-              <div className="text-right">
-                <p className="text-sm font-black text-emerald-600">
-                  + {(order.delivery_fee || order.rider_profit || 1000).toLocaleString()} FRS
+              <div className="text-right shrink-0">
+                <p className="text-sm font-extrabold text-emerald-600 tabular-nums">
+                  + {Number(order.rider_profit || order.delivery_fee || 0).toLocaleString()} FRS
                 </p>
-                <p className="text-[8px] font-bold text-slate-300 uppercase">
-                  {new Date(order.updated_at || Date.now()).toLocaleDateString()}
+                <p className="text-[11px] text-slate-400">
+                  {new Date(order.updated_at || order.created_at || Date.now()).toLocaleDateString()}
                 </p>
               </div>
             </div>
           ))
         ) : (
-          <div className="text-center py-10 opacity-60 bg-white rounded-2xl border border-dashed border-slate-200">
-            <p className="text-[10px] font-black uppercase tracking-wider text-slate-400">No completed deliveries yet</p>
-          </div>
-        )}
-      </div>
-
-      {/* RIDER PAYOUT MODAL */}
-      {isPayoutModalOpen && (
-        <RiderPayoutModal 
-          isOpen={isPayoutModalOpen}
-          onClose={() => setIsPayoutModalOpen(false)}
-          maxBalance={walletBalance}
-          riderPhone={rider?.phone || ''}
-          onSuccess={(withdrawn) => {
-            setRider(prev => prev ? { ...prev, wallet_balance: Math.max(0, prev.wallet_balance - withdrawn) } : prev);
-          }}
-        />
-      )}
-    </div>
-  );
-}
-
-function RiderPayoutModal({ isOpen, onClose, maxBalance, riderPhone, onSuccess }) {
-  const toast = useToast();
-
-  const riderPayoutSchema = useMemo(() => {
-    return z.object({
-      momoProvider: z.enum(['MTN', 'ORANGE'], {
-        errorMap: () => ({ message: 'Select your payout provider' }),
-      }),
-      momoNumber: z
-        .string()
-        .trim()
-        .min(1, 'MoMo phone number is required')
-        .refine((val) => momoNumberRegex.test(val.replace(/\s+/g, '')), {
-          message: 'Enter a valid 9-digit Mobile Money number (e.g. 670 123 456)',
-        }),
-      amount: z
-        .coerce
-        .number({ invalid_type_error: 'Amount must be a numeric value' })
-        .min(1000, 'Minimum payout is 1,000 FRS')
-        .max(maxBalance, `Cannot exceed available balance (${maxBalance.toLocaleString()} FRS)`),
-    });
-  }, [maxBalance]);
-
-  const {
-    register,
-    handleSubmit,
-    setValue,
-    watch,
-    formState: { errors, isSubmitting },
-  } = useForm({
-    resolver: zodResolver(riderPayoutSchema),
-    defaultValues: {
-      momoProvider: 'MTN',
-      momoNumber: riderPhone ? riderPhone.replace(/\D/g, '').slice(-9) : '',
-      amount: maxBalance >= 1000 ? maxBalance : 1000,
-    },
-    mode: 'onTouched',
-  });
-
-  const selectedProvider = watch('momoProvider');
-
-  const onSubmit = async (values) => {
-    try {
-      const token = localStorage.getItem('token');
-      const res = await fetch(`${API_URL}/rider/payout-request`, {
-        method: 'POST',
-        headers: { 
-          'Content-Type': 'application/json',
-          'Authorization': `Bearer ${token}` 
-        },
-        body: JSON.stringify(values),
-      });
-
-      const data = await res.json().catch(() => ({}));
-      if (!res.ok) {
-        toast.error(data.message || data.error || 'Could not submit payout request.', 'Payout Failed');
-        return;
-      }
-
-      toast.success(
-        `Disbursement request of ${values.amount.toLocaleString()} FRS sent to ${values.momoProvider} (${values.momoNumber}).`,
-        "Payout Dispatched"
-      );
-      onSuccess(values.amount);
-      onClose();
-    } catch {
-      toast.error('Unable to reach server to submit payout request.', 'Connection Error');
-    }
-  };
-
-  if (!isOpen) return null;
-
-  return (
-    <div className="fixed inset-0 z-[100] flex items-center justify-center p-4">
-      <div className="absolute inset-0 bg-slate-900/70 backdrop-blur-sm animate-in fade-in" onClick={() => !isSubmitting && onClose()} />
-      <div className="bg-white rounded-3xl p-6 sm:p-8 w-full max-w-sm relative z-10 shadow-2xl border border-slate-100 animate-in zoom-in-95 max-h-[90vh] overflow-y-auto">
-        <div className="flex justify-between items-center mb-6">
-          <div>
-            <h3 className="text-xl font-black text-slate-900 uppercase italic">Cashout Payout</h3>
-            <p className="text-[10px] font-bold text-slate-400 uppercase tracking-widest mt-0.5">
-              Available: <span className="text-emerald-600">{maxBalance.toLocaleString()} FRS</span>
+          <div className="text-center py-10 bg-white rounded-2xl border border-dashed border-slate-200">
+            <p className="text-xs font-semibold text-slate-400">
+              No completed deliveries yet
             </p>
           </div>
-          <button 
-            type="button"
-            onClick={() => !isSubmitting && onClose()} 
-            className="w-8 h-8 rounded-full bg-slate-100 text-slate-400 hover:text-slate-600 flex items-center justify-center cursor-pointer"
-          >
-            <X size={16} />
-          </button>
-        </div>
-
-        <form onSubmit={handleSubmit(onSubmit)} className="space-y-5">
-          {/* Provider Selection Buttons */}
-          <div>
-            <FormLabel required>Payment Network</FormLabel>
-            <div className="grid grid-cols-2 gap-3 mt-1">
-              <button
-                type="button"
-                onClick={() => setValue('momoProvider', 'MTN', { shouldValidate: true })}
-                className={`py-3 px-4 rounded-xl border-2 font-bold text-xs flex items-center justify-center gap-2 cursor-pointer transition-all ${
-                  selectedProvider === 'MTN'
-                    ? 'border-amber-400 bg-amber-50 text-amber-900 shadow-sm'
-                    : 'border-slate-200 bg-white text-slate-600 hover:border-slate-300'
-                }`}
-              >
-                <div className="w-2.5 h-2.5 rounded-full bg-amber-400" />
-                MTN MoMo
-              </button>
-              <button
-                type="button"
-                onClick={() => setValue('momoProvider', 'ORANGE', { shouldValidate: true })}
-                className={`py-3 px-4 rounded-xl border-2 font-bold text-xs flex items-center justify-center gap-2 cursor-pointer transition-all ${
-                  selectedProvider === 'ORANGE'
-                    ? 'border-orange-500 bg-orange-50 text-orange-900 shadow-sm'
-                    : 'border-slate-200 bg-white text-slate-600 hover:border-slate-300'
-                }`}
-              >
-                <div className="w-2.5 h-2.5 rounded-full bg-orange-500" />
-                Orange Money
-              </button>
-            </div>
-            <FormError message={errors.momoProvider?.message} />
-          </div>
-
-          <div>
-            <FormLabel required htmlFor="momoNumber" hint="9 digits">
-              Recipient Phone Number
-            </FormLabel>
-            <div className="relative">
-              <Smartphone className="absolute left-4 top-1/2 -translate-y-1/2 text-slate-400" size={18} />
-              <input 
-                id="momoNumber"
-                type="tel"
-                placeholder="670 123 456"
-                className={`w-full pl-11 pr-4 py-3.5 rounded-xl border font-bold text-slate-900 outline-none text-sm ${
-                  errors.momoNumber ? 'border-rose-400 bg-rose-50/20' : 'border-slate-200 focus:border-indigo-600'
-                }`}
-                {...register('momoNumber')}
-              />
-            </div>
-            <FormError message={errors.momoNumber?.message} />
-          </div>
-
-          <div>
-            <FormLabel required htmlFor="amount" hint={`Max: ${maxBalance.toLocaleString()} FRS`}>
-              Cashout Amount (FRS)
-            </FormLabel>
-            <div className="relative">
-              <Banknote className="absolute left-4 top-1/2 -translate-y-1/2 text-slate-400" size={18} />
-              <input 
-                id="amount"
-                type="number"
-                step="500"
-                placeholder="1000"
-                className={`w-full pl-11 pr-4 py-3.5 rounded-xl border font-black text-lg text-slate-900 outline-none ${
-                  errors.amount ? 'border-rose-400 bg-rose-50/20' : 'border-slate-200 focus:border-indigo-600'
-                }`}
-                {...register('amount')}
-              />
-            </div>
-            <FormError message={errors.amount?.message} />
-          </div>
-
-          <div className="pt-2">
-            <button
-              type="submit"
-              disabled={isSubmitting}
-              className="w-full bg-emerald-500 text-white py-4 rounded-2xl font-black text-xs uppercase tracking-widest hover:bg-emerald-600 transition-all flex items-center justify-center gap-2 shadow-lg shadow-emerald-200 disabled:opacity-50 cursor-pointer"
-            >
-              {isSubmitting ? <Loader2 size={16} className="animate-spin" /> : <Banknote size={16} />}
-              Confirm MoMo Payout
-            </button>
-          </div>
-        </form>
+        )}
       </div>
     </div>
   );

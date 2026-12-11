@@ -17,19 +17,24 @@ import {
   RefreshCw,
   AlertCircle,
   Store,
+  RotateCcw,
 } from 'lucide-react';
 import { useToast } from '../../context/ToastContext';
 import { otpVerificationSchema } from '../../schemas';
+import { API_URL, BASE_URL, fetchSafeZones } from '../../config';
 import { io } from 'socket.io-client';
 
-const BASE_URL =
-  import.meta.env.VITE_API_URL?.replace(/\/api\/?$/, '') ||
-  'https://zamdey-backend.onrender.com';
-const API_URL = import.meta.env.VITE_API_URL || `${BASE_URL}/api`;
+const ACCEPT_ERROR_MESSAGES = {
+  ORDER_NOT_FOUND: 'This order no longer exists.',
+  ORDER_ALREADY_CLAIMED: 'Another rider already claimed this mission.',
+  NOT_A_RIDER: 'Your account is missing a rider profile.',
+  RIDER_ALREADY_BUSY: 'Finish or release your current active mission first.',
+};
 
 export default function RiderDashboard() {
   const toast = useToast();
   const [riderProfile, setRiderProfile] = useState(null);
+  const [zones, setZones] = useState([]);
   const [isOnline, setIsOnline] = useState(false);
   const [isToggling, setIsToggling] = useState(false);
 
@@ -40,6 +45,8 @@ export default function RiderDashboard() {
   const [isRefreshing, setIsRefreshing] = useState(false);
   const [syncError, setSyncError] = useState(null);
   const [isLogoutModalOpen, setIsLogoutModalOpen] = useState(false);
+  const [rejectOrderTarget, setRejectOrderTarget] = useState(null);
+  const [isRejecting, setIsRejecting] = useState(false);
 
   // Escrow OTP state
   const [otpModalOpen, setOtpModalOpen] = useState(false);
@@ -52,7 +59,8 @@ export default function RiderDashboard() {
   const audioCtxRef = useRef(null);
   const isOnlineRef = useRef(false);
   const activeCountRef = useRef(0);
-  const socketBroadcastsRef = useRef(new Map());
+  const profileRef = useRef(null);
+  const zonesRef = useRef([]);
 
   useEffect(() => {
     isOnlineRef.current = isOnline;
@@ -116,11 +124,9 @@ export default function RiderDashboard() {
         current.restaurant?.name ||
         'Restaurant Partner',
       pickupAddress:
+        current.restaurant_address ||
         current.restaurant?.address ||
         current.pickup_address ||
-        current.restaurant_address ||
-        current.zone_name ||
-        current.zone?.name ||
         '',
       location:
         current.delivery_address ||
@@ -130,50 +136,49 @@ export default function RiderDashboard() {
         current.customer_phone ||
         current.guest_phone ||
         current.customer?.user?.phone ||
-        current.customer?.phone ||
         '',
       clientName:
         current.customer_name ||
         current.guest_name ||
         current.customer?.user?.full_name ||
-        current.customer?.name ||
         'Customer',
-      instructions: current.delivery_instructions || current.notes || '',
+      instructions: current.delivery_instructions || '',
       isLocked,
       status: current.status || 'READY_FOR_PICKUP',
       payout: Number(
-        current.delivery_fee ?? current.rider_profit ?? current.payout ?? 0
+        current.delivery_fee ?? current.rider_profit ?? 0
       ),
       createdAt: current.created_at || new Date().toISOString(),
     };
   }, []);
 
-  const extractOrdersList = (payload) => {
-    if (Array.isArray(payload)) return payload;
-    if (Array.isArray(payload?.orders)) return payload.orders;
-    if (Array.isArray(payload?.data)) return payload.data;
-    return [];
-  };
-
-  const getZoneKeys = useCallback((profile) => {
+  // Resolve both Zone UUID (used by backend io.to(`zone_${restaurant.zone_id}`)) and Zone Name
+  const resolveZoneKeys = useCallback((profile, availableZones) => {
     if (!profile) return [];
-    const candidates = [
-      profile.current_zone,
-      profile.zone_id,
-      profile.zone_name,
-      typeof profile.zone === 'string' ? profile.zone : null,
-      profile.zone?.id,
-      profile.zone?.name,
-    ];
-    return [...new Set(candidates.filter(Boolean).map((v) => String(v)))];
+    const rawZone = profile.current_zone;
+    const keys = [];
+
+    if (rawZone && rawZone !== 'Unassigned') {
+      keys.push(String(rawZone));
+      const normalized = String(rawZone).trim().toLowerCase();
+      const matched = (availableZones || []).find(
+        (z) =>
+          String(z.id) === String(rawZone) ||
+          String(z.name || '').trim().toLowerCase() === normalized
+      );
+      if (matched?.id) keys.push(String(matched.id));
+      if (matched?.name) keys.push(String(matched.name));
+    }
+
+    return [...new Set(keys.filter(Boolean))];
   }, []);
 
   const joinRooms = useCallback(
-    (socket, profile) => {
+    (socket, profile, availableZones) => {
       if (!socket || !profile) return;
 
-      const zones = getZoneKeys(profile);
-      zones.forEach((zoneKey) => {
+      const zoneKeys = resolveZoneKeys(profile, availableZones);
+      zoneKeys.forEach((zoneKey) => {
         socket.emit('join_zone_room', zoneKey);
       });
 
@@ -190,7 +195,7 @@ export default function RiderDashboard() {
         });
       }
     },
-    [getZoneKeys]
+    [resolveZoneKeys]
   );
 
   const fetchDashboardState = useCallback(
@@ -205,14 +210,23 @@ export default function RiderDashboard() {
         }
         const headers = { Authorization: `Bearer ${token}` };
 
-        const [profileRes, ordersRes] = await Promise.all([
+        const [profileRes, ordersRes, fetchedZones] = await Promise.all([
           fetch(`${API_URL}/rider/profile`, { headers }),
           fetch(`${API_URL}/rider/orders`, { headers }),
+          zonesRef.current.length > 0
+            ? Promise.resolve(zonesRef.current)
+            : fetchSafeZones(),
         ]);
+
+        if (Array.isArray(fetchedZones) && fetchedZones.length > 0) {
+          zonesRef.current = fetchedZones;
+          setZones(fetchedZones);
+        }
 
         let profileData = null;
         if (profileRes.ok) {
           profileData = await profileRes.json();
+          profileRef.current = profileData;
           setRiderProfile(profileData);
           setIsOnline(Boolean(profileData.is_online));
           setSyncError(null);
@@ -220,97 +234,28 @@ export default function RiderDashboard() {
           setSyncError('Session could not be verified with the rider server.');
         }
 
-        const rawAllOrders = [];
-        let explicitBroadcasts = [];
-
         if (ordersRes.ok) {
           const ordersPayload = await ordersRes.json();
-          rawAllOrders.push(...extractOrdersList(ordersPayload));
-          if (Array.isArray(ordersPayload?.broadcasts)) {
-            explicitBroadcasts = ordersPayload.broadcasts;
-          }
+          const rawOrders = Array.isArray(ordersPayload)
+            ? ordersPayload
+            : ordersPayload?.orders || [];
+
+          const formattedOrders = rawOrders
+            .map(formatOrder)
+            .filter((o) => o.id);
+
+          const ongoing = formattedOrders.filter((o) =>
+            ['ACCEPTED', 'PICKED_UP', 'ON_THE_WAY'].includes(o.status)
+          );
+          const broadcasts = formattedOrders.filter(
+            (o) => o.status === 'READY_FOR_PICKUP'
+          );
+
+          setActiveMissions(ongoing);
+          setBroadcastMissions(broadcasts);
         }
 
-        // If /rider/orders had no READY_FOR_PICKUP broadcasts, also check /rider/broadcasts or /rider/dashboard
-        const hasBroadcastInOrders =
-          explicitBroadcasts.length > 0 ||
-          rawAllOrders.some((o) => o.status === 'READY_FOR_PICKUP');
-
-        if (!hasBroadcastInOrders) {
-          try {
-            const bRes = await fetch(`${API_URL}/rider/broadcasts`, { headers });
-            if (bRes.ok) {
-              const bData = await bRes.json();
-              explicitBroadcasts = extractOrdersList(bData);
-              if (
-                explicitBroadcasts.length === 0 &&
-                Array.isArray(bData?.broadcasts)
-              ) {
-                explicitBroadcasts = bData.broadcasts;
-              }
-            }
-          } catch {
-            // Optional fallback endpoint
-          }
-        }
-
-        if (!hasBroadcastInOrders && explicitBroadcasts.length === 0) {
-          try {
-            const dRes = await fetch(`${API_URL}/rider/dashboard`, { headers });
-            if (dRes.ok) {
-              const dData = await dRes.json();
-              if (Array.isArray(dData?.broadcasts)) {
-                explicitBroadcasts = dData.broadcasts;
-              } else if (Array.isArray(dData?.orders)) {
-                explicitBroadcasts = dData.orders.filter(
-                  (o) => o.status === 'READY_FOR_PICKUP'
-                );
-              }
-            }
-          } catch {
-            // Optional fallback endpoint
-          }
-        }
-
-        const formattedOrders = rawAllOrders
-          .map(formatOrder)
-          .filter((o) => o.id);
-
-        const ongoing = formattedOrders.filter((o) =>
-          ['ACCEPTED', 'PICKED_UP', 'ON_THE_WAY'].includes(o.status)
-        );
-        setActiveMissions(ongoing);
-
-        // Remove any cached socket broadcast that is now assigned/completed/cancelled
-        const ongoingIds = new Set(ongoing.map((o) => o.id));
-        const nonReadyIds = new Set(
-          formattedOrders
-            .filter((o) => o.status !== 'READY_FOR_PICKUP')
-            .map((o) => o.id)
-        );
-        nonReadyIds.forEach((id) => socketBroadcastsRef.current.delete(id));
-
-        const apiBroadcasts = [
-          ...formattedOrders.filter((o) => o.status === 'READY_FOR_PICKUP'),
-          ...explicitBroadcasts.map(formatOrder).filter((o) => o.id),
-        ];
-
-        // Deduplicate API broadcasts + preserve recent live socket broadcasts not yet in API list
-        const mergedMap = new Map();
-        apiBroadcasts.forEach((b) => {
-          if (!ongoingIds.has(b.id)) {
-            mergedMap.set(b.id, b);
-          }
-        });
-        socketBroadcastsRef.current.forEach((b, id) => {
-          if (!ongoingIds.has(id) && !mergedMap.has(id)) {
-            mergedMap.set(id, b);
-          }
-        });
-
-        setBroadcastMissions(Array.from(mergedMap.values()));
-
-        return profileData;
+        return { profile: profileData, zones: zonesRef.current };
       } catch (error) {
         console.error('Rider sync error:', error);
         setSyncError('Unable to reach the dispatch server. Retrying automatically.');
@@ -336,13 +281,11 @@ export default function RiderDashboard() {
     });
     socketRef.current = socket;
 
-    let currentProfile = null;
-
     const handleInboundBroadcast = (orderData) => {
+      if (!isOnlineRef.current) return;
       const formatted = formatOrder(orderData);
       if (!formatted.id) return;
 
-      socketBroadcastsRef.current.set(formatted.id, formatted);
       setBroadcastMissions((prev) => {
         if (prev.some((o) => o.id === formatted.id)) {
           return prev.map((o) => (o.id === formatted.id ? formatted : o));
@@ -350,7 +293,7 @@ export default function RiderDashboard() {
         return [formatted, ...prev];
       });
 
-      if (isOnlineRef.current && activeCountRef.current === 0) {
+      if (activeCountRef.current === 0) {
         playChime();
       }
     };
@@ -358,33 +301,27 @@ export default function RiderDashboard() {
     const handleBroadcastRemoved = (payload) => {
       const orderId = payload?.orderId || payload?.id;
       if (!orderId) return;
-      socketBroadcastsRef.current.delete(orderId);
       setBroadcastMissions((prev) => prev.filter((o) => o.id !== orderId));
     };
 
     socket.on('connect', () => {
-      if (currentProfile && mounted) {
-        joinRooms(socket, currentProfile);
+      if (profileRef.current && mounted) {
+        joinRooms(socket, profileRef.current, zonesRef.current);
         fetchDashboardState(false);
       }
     });
 
     socket.on('order_broadcast', handleInboundBroadcast);
-    socket.on('new_broadcast', handleInboundBroadcast);
-    socket.on('zone_broadcast', handleInboundBroadcast);
     socket.on('broadcast_removed', handleBroadcastRemoved);
-    socket.on('order_claimed', handleBroadcastRemoved);
-
     socket.on('claim_success', () => fetchDashboardState(false));
     socket.on('handshake_complete', () => fetchDashboardState(false));
     socket.on('order_revoked', () => fetchDashboardState(false));
 
     const initialize = async () => {
-      const profile = await fetchDashboardState(false);
-      currentProfile = profile;
-      if (profile && mounted) {
+      const result = await fetchDashboardState(false);
+      if (result?.profile && mounted) {
         socket.connect();
-        joinRooms(socket, profile);
+        joinRooms(socket, result.profile, result.zones);
       }
     };
 
@@ -399,10 +336,7 @@ export default function RiderDashboard() {
       clearInterval(interval);
       socket.off('connect');
       socket.off('order_broadcast', handleInboundBroadcast);
-      socket.off('new_broadcast', handleInboundBroadcast);
-      socket.off('zone_broadcast', handleInboundBroadcast);
       socket.off('broadcast_removed', handleBroadcastRemoved);
-      socket.off('order_claimed', handleBroadcastRemoved);
       socket.off('claim_success');
       socket.off('handshake_complete');
       socket.off('order_revoked');
@@ -434,17 +368,18 @@ export default function RiderDashboard() {
 
         if (nextOnline) {
           toast.success(
-            'You are now Online and listening for zone broadcasts.',
+            'You are now Online and receiving zone broadcasts.',
             'Status Online'
           );
-          if (socketRef.current && riderProfile) {
+          if (socketRef.current && profileRef.current) {
             if (!socketRef.current.connected) socketRef.current.connect();
-            joinRooms(socketRef.current, riderProfile);
+            joinRooms(socketRef.current, profileRef.current, zonesRef.current);
           }
           await fetchDashboardState(false);
         } else {
+          setBroadcastMissions([]);
           toast.info(
-            'You are now Offline. New dispatches will be paused.',
+            'You are now Offline. New dispatches are paused.',
             'Status Offline'
           );
         }
@@ -483,26 +418,62 @@ export default function RiderDashboard() {
       const data = await res.json().catch(() => ({}));
 
       if (res.ok) {
-        socketBroadcastsRef.current.delete(orderId);
-        setBroadcastMissions((prev) => prev.filter((o) => o.id !== orderId));
+        setBroadcastMissions([]);
         toast.success(
           'Mission claimed! Head to the restaurant for pickup.',
           'Mission Accepted'
         );
         await fetchDashboardState(false);
       } else {
-        toast.warning(
-          data.message || 'This mission is no longer available.',
-          'Assignment Notice'
-        );
-        socketBroadcastsRef.current.delete(orderId);
+        const friendlyMsg =
+          ACCEPT_ERROR_MESSAGES[data.error] ||
+          data.message ||
+          data.error ||
+          'This mission is no longer available.';
+        toast.warning(friendlyMsg, 'Assignment Notice');
         setBroadcastMissions((prev) => prev.filter((o) => o.id !== orderId));
+        await fetchDashboardState(false);
       }
     } catch {
       toast.error(
         'Network issue claiming mission. Please retry.',
         'Connection Error'
       );
+    }
+  };
+
+  const handleConfirmRejectMission = async () => {
+    if (!rejectOrderTarget || isRejecting) return;
+    setIsRejecting(true);
+    try {
+      const token = localStorage.getItem('token');
+      const res = await fetch(`${API_URL}/rider/orders/reject`, {
+        method: 'POST',
+        headers: {
+          'Content-Type': 'application/json',
+          Authorization: `Bearer ${token}`,
+        },
+        body: JSON.stringify({ order_id: rejectOrderTarget.id }),
+      });
+
+      const data = await res.json().catch(() => ({}));
+      if (!res.ok) {
+        throw new Error(data.message || data.error || 'Could not release mission');
+      }
+
+      toast.info(
+        'Mission released back to the zone broadcast queue.',
+        'Mission Released'
+      );
+      setRejectOrderTarget(null);
+      await fetchDashboardState(false);
+    } catch (error) {
+      toast.error(
+        error.message || 'Unable to release this mission right now.',
+        'Release Failed'
+      );
+    } finally {
+      setIsRejecting(false);
     }
   };
 
@@ -604,11 +575,19 @@ export default function RiderDashboard() {
     );
   }
 
-  const zoneLabel =
-    riderProfile?.current_zone ||
-    riderProfile?.zone_name ||
-    riderProfile?.zone?.name ||
-    'Assigned Zone';
+  const rawZone = riderProfile?.current_zone;
+  const matchedZone = zones.find(
+    (z) =>
+      String(z.id) === String(rawZone) ||
+      String(z.name || '').trim().toLowerCase() ===
+        String(rawZone || '').trim().toLowerCase()
+  );
+  const zoneLabel = matchedZone?.name || rawZone || 'Unassigned';
+  const hasInvalidZone =
+    riderProfile &&
+    (!rawZone ||
+      rawZone === 'Unassigned' ||
+      (zones.length > 0 && !matchedZone));
 
   return (
     <div className="max-w-[520px] mx-auto space-y-5 sm:space-y-6 pb-24 px-1 sm:px-4 font-sans">
@@ -642,6 +621,19 @@ export default function RiderDashboard() {
           </button>
         </div>
       </div>
+
+      {/* UNASSIGNED ZONE WARNING */}
+      {hasInvalidZone && (
+        <div
+          role="alert"
+          className="p-3.5 rounded-xl border border-rose-200 bg-rose-50 text-rose-900 text-xs font-medium flex items-start gap-2.5"
+        >
+          <AlertCircle size={16} className="text-rose-600 shrink-0 mt-0.5" />
+          <span>
+            Your assigned zone ({rawZone || 'None'}) does not match an active delivery zone. Ask an admin to update your zone in Fleet Command so restaurant broadcasts reach your account.
+          </span>
+        </div>
+      )}
 
       {/* SYNC ERROR BANNER */}
       {syncError && (
@@ -680,8 +672,13 @@ export default function RiderDashboard() {
             <button
               type="button"
               onClick={toggleStatus}
-              disabled={isToggling}
-              className={`text-[11px] font-bold px-2.5 py-1.5 rounded-lg border transition-all min-h-[34px] cursor-pointer ${
+              disabled={isToggling || activeMissions.length > 0}
+              title={
+                activeMissions.length > 0
+                  ? 'Complete active delivery before going offline'
+                  : undefined
+              }
+              className={`text-[11px] font-bold px-2.5 py-1.5 rounded-lg border transition-all min-h-[34px] cursor-pointer disabled:opacity-50 ${
                 isOnline
                   ? 'border-white/30 bg-white/10 text-white hover:bg-white/20'
                   : 'border-slate-200 bg-slate-50 text-slate-700 hover:bg-slate-100'
@@ -705,7 +702,11 @@ export default function RiderDashboard() {
                 isOnline ? 'text-emerald-100' : 'text-slate-500'
               }`}
             >
-              {isOnline ? 'Receiving zone broadcasts' : 'Tap Go Online to claim'}
+              {activeMissions.length > 0
+                ? 'On active delivery'
+                : isOnline
+                  ? 'Receiving zone broadcasts'
+                  : 'Tap Go Online to receive orders'}
             </p>
           </div>
         </div>
@@ -732,7 +733,7 @@ export default function RiderDashboard() {
               You are currently Offline
             </p>
             <p className="text-xs text-slate-500 mt-0.5">
-              Go Online to accept incoming restaurant pickup broadcasts in your zone.
+              Go Online to receive and accept restaurant broadcasts in {zoneLabel}.
             </p>
           </div>
           <button
@@ -746,7 +747,7 @@ export default function RiderDashboard() {
         </div>
       )}
 
-      {/* VENDOR BROADCASTS (Always displayed when broadcasts exist) */}
+      {/* VENDOR BROADCASTS */}
       {broadcastMissions.length > 0 && (
         <div className="space-y-3">
           <div className="flex items-center justify-between px-1">
@@ -921,7 +922,7 @@ export default function RiderDashboard() {
                         <p className="text-sm font-bold text-slate-800">
                           {order.clientName}
                         </p>
-                        {order.clientPhone && (
+                        {order.clientPhone && !order.clientPhone.includes('Locked') && (
                           <div className="flex gap-2">
                             <a
                               href={`tel:${order.clientPhone}`}
@@ -948,9 +949,18 @@ export default function RiderDashboard() {
               </div>
 
               {order.status === 'ACCEPTED' && (
-                <div className="w-full bg-amber-50 text-amber-800 py-3.5 rounded-xl border border-amber-200 font-semibold flex items-center justify-center gap-2.5 px-4 text-xs">
-                  <Loader2 size={15} className="animate-spin shrink-0" />
-                  <span>Head to kitchen. Waiting for vendor handover.</span>
+                <div className="space-y-2.5">
+                  <div className="w-full bg-amber-50 text-amber-800 py-3.5 rounded-xl border border-amber-200 font-semibold flex items-center justify-center gap-2.5 px-4 text-xs">
+                    <Loader2 size={15} className="animate-spin shrink-0" />
+                    <span>Head to kitchen. Waiting for vendor handover.</span>
+                  </div>
+                  <button
+                    type="button"
+                    onClick={() => setRejectOrderTarget(order)}
+                    className="w-full py-2.5 rounded-xl border border-slate-200 text-slate-600 hover:text-rose-600 hover:border-rose-200 hover:bg-rose-50/50 text-xs font-semibold flex items-center justify-center gap-1.5 transition-colors cursor-pointer"
+                  >
+                    <RotateCcw size={13} /> Release Mission
+                  </button>
                 </div>
               )}
 
@@ -996,6 +1006,48 @@ export default function RiderDashboard() {
           <p className="text-xs text-slate-400 mt-1">
             New pickup missions in {zoneLabel} will appear here automatically.
           </p>
+        </div>
+      )}
+
+      {/* RELEASE MISSION MODAL */}
+      {rejectOrderTarget && (
+        <div className="fixed inset-0 z-[100] flex items-center justify-center p-4">
+          <div
+            className="absolute inset-0 bg-slate-900/60 backdrop-blur-sm"
+            onClick={() => !isRejecting && setRejectOrderTarget(null)}
+          />
+          <div className="bg-white rounded-2xl p-6 sm:p-8 w-full max-w-sm relative z-10 shadow-2xl border border-slate-200">
+            <div className="text-center">
+              <h3 className="text-lg font-bold text-slate-900">
+                Release Mission #{rejectOrderTarget.ticket}?
+              </h3>
+              <p className="text-xs text-slate-500 mt-1.5">
+                This will return the order to the zone broadcast pool so another nearby rider can accept it.
+              </p>
+              <div className="grid grid-cols-2 gap-3 w-full pt-6">
+                <button
+                  type="button"
+                  disabled={isRejecting}
+                  onClick={() => setRejectOrderTarget(null)}
+                  className="py-3 rounded-xl font-semibold text-xs bg-slate-100 text-slate-700 hover:bg-slate-200 cursor-pointer"
+                >
+                  Keep Mission
+                </button>
+                <button
+                  type="button"
+                  disabled={isRejecting}
+                  onClick={handleConfirmRejectMission}
+                  className="py-3 rounded-xl font-semibold text-xs bg-rose-600 text-white hover:bg-rose-700 flex items-center justify-center gap-1.5 cursor-pointer"
+                >
+                  {isRejecting ? (
+                    <Loader2 size={14} className="animate-spin" />
+                  ) : (
+                    'Release'
+                  )}
+                </button>
+              </div>
+            </div>
+          </div>
         </div>
       )}
 

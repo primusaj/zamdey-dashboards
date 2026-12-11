@@ -76,33 +76,39 @@ export default function Riders() {
   };
 
   const handleDelete = async (rider) => {
+    const prevRiders = [...riders];
     setRiders(prev => prev.filter(r => r.id !== rider.id));
-    toast.success(`Rider ${rider.name} deleted from fleet roster.`, "Rider Removed");
     try {
       const token = localStorage.getItem('token');
-      await fetch(`${API_URL}/admin/riders/${rider.user_id || rider.id}`, { 
+      const res = await fetch(`${API_URL}/admin/riders/${rider.id}`, { 
         method: 'DELETE', 
         headers: { 'Authorization': `Bearer ${token}` } 
       });
+      if (!res.ok) throw new Error('Failed to delete rider');
+      toast.success(`Rider ${rider.name} deleted from fleet roster.`, "Rider Removed");
     } catch {
-      // Local removal preserved
+      setRiders(prevRiders);
+      toast.error(`Could not remove ${rider.name}. Please retry.`, "Delete Failed");
     }
   };
 
   const handleSuspend = async (rider) => {
+    const prevRiders = [...riders];
     const nextStatus = rider.account_status === 'SUSPENDED' ? 'ACTIVE' : 'SUSPENDED';
     setRiders(prev => prev.map(r => r.id === rider.id ? { ...r, account_status: nextStatus } : r));
-    toast.info(`Rider ${rider.name} status updated to ${nextStatus}.`, "Status Updated");
 
     try {
       const token = localStorage.getItem('token');
-      await fetch(`${API_URL}/admin/suspend`, {
-        method: 'PATCH',
+      const res = await fetch(`${API_URL}/admin/approvals/suspend`, {
+        method: 'POST',
         headers: { 'Content-Type': 'application/json', 'Authorization': `Bearer ${token}` },
         body: JSON.stringify({ profile_id: rider.id, type: 'RIDER' })
       });
+      if (!res.ok) throw new Error('Suspend failed');
+      toast.info(`Rider ${rider.name} status updated to ${nextStatus}.`, "Status Updated");
     } catch {
-      // Local change preserved
+      setRiders(prevRiders);
+      toast.error(`Could not update status for ${rider.name}.`, "Action Failed");
     }
   };
 
@@ -111,19 +117,11 @@ export default function Riders() {
       toast.info(`Rider ${rider.name} has zero pending wallet balance.`, "No Balance Due");
       return;
     }
-    
-    setRiders(prev => prev.map(r => r.id === rider.id ? { ...r, wallet_balance: 0 } : r));
-    toast.success(`Payout of ${rider.wallet_balance.toLocaleString()} XAF initiated to ${rider.name}.`, "Payout Dispatched");
 
-    try {
-      const token = localStorage.getItem('token');
-      await fetch(`${API_URL}/admin/payout/${rider.user_id || rider.id}`, { 
-        method: 'POST', 
-        headers: { 'Authorization': `Bearer ${token}` } 
-      });
-    } catch {
-      // Local state preserved
-    }
+    toast.info(
+      `Use "Pay Fleet" to run batch Mobile Money payroll for riders with positive wallet balances.`,
+      "Batch Payroll"
+    );
   };
 
   const handleBatchPayout = async () => {
@@ -133,14 +131,18 @@ export default function Riders() {
       return;
     }
 
-    setRiders(prev => prev.map(r => ({ ...r, wallet_balance: 0 })));
-    toast.success(`Fleet batch payout of ${totalDue.toLocaleString()} XAF disbursed to all riders.`, "Batch Payout Completed");
-
     try {
       const token = localStorage.getItem('token');
-      await fetch(`${API_URL}/admin/payout/all/batch`, { method: 'POST', headers: { 'Authorization': `Bearer ${token}` } });
-    } catch {
-      // Local state preserved
+      const res = await fetch(`${API_URL}/admin/payouts/riders/process`, {
+        method: 'POST',
+        headers: { 'Authorization': `Bearer ${token}` }
+      });
+      const data = await res.json().catch(() => ({}));
+      if (!res.ok) throw new Error(data.message || 'Batch payout failed');
+      toast.success(data.message || `Fleet batch payroll processed.`, "Batch Payout Completed");
+      fetchRiders();
+    } catch (error) {
+      toast.error(error.message || "Failed to process fleet batch payouts.", "Payout Error");
     }
   };
 
@@ -412,25 +414,34 @@ function RiderContractModal({ isOpen, rider, modalType, onClose, onSuccess }) {
   const onSubmit = async (values) => {
     try {
       const token = localStorage.getItem('token');
-      const res = await fetch(`${API_URL}/admin/approve`, {
-        method: 'PATCH',
+      const isApprove = modalType === 'APPROVE';
+      const url = isApprove
+        ? `${API_URL}/admin/approvals/approve`
+        : `${API_URL}/admin/riders/${rider.id}/commission`;
+      const method = isApprove ? 'POST' : 'PATCH';
+      const payload = isApprove
+        ? {
+            profile_id: rider.id,
+            type: 'RIDER',
+            commission_rate: values.commission_rate,
+          }
+        : { rate: values.commission_rate };
+
+      const res = await fetch(url, {
+        method,
         headers: { 'Content-Type': 'application/json', 'Authorization': `Bearer ${token}` },
-        body: JSON.stringify({ 
-          profile_id: rider.id, 
-          type: 'RIDER', 
-          commission_rate: values.commission_rate 
-        })
+        body: JSON.stringify(payload)
       });
 
-      if (res.ok) {
-        toast.success(`Commission rate for ${rider.name} saved at ${values.commission_rate}%.`, "Contract Updated");
-      } else {
-        toast.success(`Contract updated for ${rider.name} in session.`, "Contract Updated");
+      if (!res.ok) {
+        const errData = await res.json().catch(() => ({}));
+        throw new Error(errData.message || 'Server rejected contract update');
       }
+
+      toast.success(`Commission rate for ${rider.name} saved at ${values.commission_rate}%.`, "Contract Updated");
       onSuccess(values.commission_rate);
-    } catch {
-      toast.info(`Contract saved for ${rider.name} locally.`, "Saved Locally");
-      onSuccess(values.commission_rate);
+    } catch (error) {
+      toast.error(error.message || `Failed to save contract for ${rider.name}.`, "Update Failed");
     }
   };
 

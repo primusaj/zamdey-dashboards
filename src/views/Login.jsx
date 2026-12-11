@@ -222,7 +222,16 @@ export default function Login({ onLogin }) {
         if (resData.role === 'RIDER') appRole = 'rider';
 
         toast.success(`Welcome back, ${resData.name || 'User'}!`, 'Login Successful');
-        onLogin({ id: resData._id, name: resData.name, role: appRole, token: resData.token });
+        onLogin({
+          id: resData._id || resData.id,
+          profile_id: resData.profile_id || null,
+          full_name: resData.name,
+          name: resData.name,
+          email: resData.email,
+          phone: resData.phone,
+          role: appRole,
+          token: resData.token,
+        });
       } else {
         if (res.status === 403 && resData.status === 'PENDING') {
           const msg = 'Your partner application is still under review by our operations team.';
