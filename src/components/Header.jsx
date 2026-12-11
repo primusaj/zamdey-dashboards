@@ -141,10 +141,16 @@ export default function Header({ activeView, userRole, identity, onLogout, onTog
   // 📡 REAL-TIME SOCKET LISTENER FOR NOTIFICATIONS
   useEffect(() => {
     const token = localStorage.getItem('token');
-    const user = JSON.parse(localStorage.getItem('zamdey_user'));
+    let user = null;
+    try {
+      const rawUser = localStorage.getItem('zamdey_user');
+      user = rawUser ? JSON.parse(rawUser) : null;
+    } catch {
+      user = null;
+    }
     
     if (token && user) {
-        socketRef.current = io(BASE_URL);
+        socketRef.current = io(BASE_URL, { auth: { token } });
 
         // 1. Join User ID Room (For generic notifications)
         let dbRole = userRole;

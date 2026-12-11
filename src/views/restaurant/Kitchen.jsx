@@ -50,7 +50,7 @@ export default function Kitchen({ restaurantName }) {
 
     try {
       const token = localStorage.getItem('token');
-      await fetch(`${API_URL}/orders/${orderId}/status`, {
+      const res = await fetch(`${API_URL}/orders/${orderId}/status`, {
         method: 'PATCH',
         headers: { 
             'Content-Type': 'application/json',
@@ -58,10 +58,17 @@ export default function Kitchen({ restaurantName }) {
         },
         body: JSON.stringify({ status: newStatus })
       });
+
+      if (!res.ok) {
+        const errData = await res.json().catch(() => ({}));
+        throw new Error(errData.message || errData.error || 'Server rejected status update');
+      }
+
       toast.info(`Ticket status updated to ${newStatus}.`, "Kitchen Station");
       setTimeout(fetchKitchenRail, 500); 
     } catch (error) {
-      toast.info(`Ticket updated to ${newStatus} in preview mode.`, "Kitchen Station");
+      setOrders(prevOrders);
+      toast.error(error.message || `Failed to update ticket to ${newStatus}.`, "Kitchen Station");
     }
   };
 

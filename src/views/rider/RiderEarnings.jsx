@@ -23,16 +23,33 @@ export default function RiderEarnings() {
     try {
       const token = localStorage.getItem('token');
       if (!token) return;
+      const headers = { Authorization: `Bearer ${token}` };
 
-      const res = await fetch(`${API_URL}/riders/dashboard`, {
-        headers: { 'Authorization': `Bearer ${token}` }
-      });
-      
+      const res = await fetch(`${API_URL}/rider/dashboard`, { headers });
+
       if (res.ok) {
         const data = await res.json();
-        setRider(data.profile);
-        const deliveredOrders = data.orders?.filter(o => o.status === 'DELIVERED') || [];
-        setHistory(deliveredOrders);
+        if (data.profile) setRider(data.profile);
+        if (Array.isArray(data.orders)) {
+          setHistory(data.orders.filter(o => o.status === 'DELIVERED'));
+          return;
+        }
+      }
+
+      // Fallback to /rider/profile and /rider/orders if /rider/dashboard is unavailable
+      const [profileRes, ordersRes] = await Promise.all([
+        fetch(`${API_URL}/rider/profile`, { headers }),
+        fetch(`${API_URL}/rider/orders`, { headers }),
+      ]);
+
+      if (profileRes.ok) {
+        const profileData = await profileRes.json();
+        setRider(profileData);
+      }
+      if (ordersRes.ok) {
+        const ordersData = await ordersRes.json();
+        const list = Array.isArray(ordersData) ? ordersData : (ordersData?.orders || []);
+        setHistory(list.filter(o => o.status === 'DELIVERED'));
       }
     } catch (error) {
       console.error("Earnings error:", error);
@@ -190,7 +207,7 @@ function RiderPayoutModal({ isOpen, onClose, maxBalance, riderPhone, onSuccess }
   const onSubmit = async (values) => {
     try {
       const token = localStorage.getItem('token');
-      const res = await fetch(`${API_URL}/riders/payout-request`, {
+      const res = await fetch(`${API_URL}/rider/payout-request`, {
         method: 'POST',
         headers: { 
           'Content-Type': 'application/json',
@@ -199,9 +216,12 @@ function RiderPayoutModal({ isOpen, onClose, maxBalance, riderPhone, onSuccess }
         body: JSON.stringify(values),
       });
 
+      const data = await res.json().catch(() => ({}));
       if (!res.ok) {
-        // Fallback optimistic
+        toast.error(data.message || data.error || 'Could not submit payout request.', 'Payout Failed');
+        return;
       }
+
       toast.success(
         `Disbursement request of ${values.amount.toLocaleString()} FRS sent to ${values.momoProvider} (${values.momoNumber}).`,
         "Payout Dispatched"
@@ -209,12 +229,7 @@ function RiderPayoutModal({ isOpen, onClose, maxBalance, riderPhone, onSuccess }
       onSuccess(values.amount);
       onClose();
     } catch {
-      toast.success(
-        `Disbursement request of ${values.amount.toLocaleString()} FRS queued for ${values.momoProvider}.`,
-        "Payout Dispatched"
-      );
-      onSuccess(values.amount);
-      onClose();
+      toast.error('Unable to reach server to submit payout request.', 'Connection Error');
     }
   };
 

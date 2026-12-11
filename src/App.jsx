@@ -118,22 +118,32 @@ export default function App() {
             // Keep default locations
           }
 
-          // 2. Fetch Restaurants
-          const restRes = await fetch(`${API_URL}/admin/restaurants`, {
-             headers: { 'Authorization': `Bearer ${user.token}` } 
-          }); 
-          if (restRes.ok) {
-            const restData = await restRes.json();
-            if (Array.isArray(restData)) setRestaurantsList(restData);
-          }
+          // 2. Fetch Admin-Only Global Resources
+          if (user.role === 'admin') {
+            const [restRes, settingsRes] = await Promise.all([
+              fetch(`${API_URL}/admin/restaurants`, {
+                headers: { 'Authorization': `Bearer ${user.token}` }
+              }),
+              fetch(`${API_URL}/admin/settings`, {
+                headers: { 'Authorization': `Bearer ${user.token}` }
+              })
+            ]);
 
-          // 3. 🚨 Fetch Platform Settings (To pass to Vendor/Rider Sidebars later)
-          const settingsRes = await fetch(`${API_URL}/admin/settings`, {
-             headers: { 'Authorization': `Bearer ${user.token}` } 
-          }); 
-          if (settingsRes.ok) {
-            const settingsData = await settingsRes.json();
-            setPlatformSettings(settingsData);
+            if (restRes.ok) {
+              const restData = await restRes.json();
+              if (Array.isArray(restData)) setRestaurantsList(restData);
+            }
+            if (settingsRes.ok) {
+              const settingsData = await settingsRes.json();
+              setPlatformSettings(settingsData);
+            }
+          } else {
+            // Public platform settings for vendor/rider portals
+            const settingsRes = await fetch(`${API_URL}/platform/settings`);
+            if (settingsRes.ok) {
+              const settingsData = await settingsRes.json();
+              setPlatformSettings(settingsData);
+            }
           }
 
         } catch (error) {

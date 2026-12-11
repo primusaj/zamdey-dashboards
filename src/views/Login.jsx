@@ -1,30 +1,65 @@
 import React, { useState, useEffect } from 'react';
 import { useForm } from 'react-hook-form';
 import { zodResolver } from '@hookform/resolvers/zod';
-import { 
-  Lock, User, Mail, ChevronRight, ChevronLeft, Loader2, Store, Bike, 
-  MapPin, Phone, FileText, Briefcase, 
-  Wallet, Building, UploadCloud, CheckCircle2
+import {
+  Lock,
+  User,
+  Mail,
+  ArrowRight,
+  ArrowLeft,
+  Loader2,
+  Store,
+  Bike,
+  MapPin,
+  Phone,
+  Wallet,
+  Building,
+  UploadCloud,
+  CheckCircle2,
+  Check,
+  Eye,
+  EyeOff,
+  X,
+  AlertCircle,
+  FileText,
+  ChevronDown,
 } from 'lucide-react';
 import { API_URL, DEFAULT_ZONES, fetchSafeZones } from '../config';
 import { useToast } from '../context/ToastContext';
-import { 
-  loginSchema, 
-  partnerRegisterStep1Schema, 
-  partnerRegisterStep2Schema, 
-  partnerRegisterStep3Schema 
+import {
+  loginSchema,
+  partnerRegisterStep1Schema,
+  partnerRegisterStep2Schema,
+  partnerRegisterStep3Schema,
 } from '../schemas';
 import { FormError } from '../components/FormField';
+import portalHeroImg from '../assets/images/zamdey_portal_hero_1796962315901.jpg';
+
+const REGISTER_STEPS = [
+  { id: 1, title: 'Account' },
+  { id: 2, title: 'Operations' },
+  { id: 3, title: 'Payouts & ID' },
+];
+
+function formatBytes(bytes) {
+  if (!bytes) return '';
+  if (bytes < 1024) return `${bytes} B`;
+  if (bytes < 1024 * 1024) return `${(bytes / 1024).toFixed(0)} KB`;
+  return `${(bytes / (1024 * 1024)).toFixed(1)} MB`;
+}
 
 export default function Login({ onLogin }) {
   const toast = useToast();
   const [isRegister, setIsRegister] = useState(false);
-  const [registerStep, setRegisterStep] = useState(1); 
+  const [registerStep, setRegisterStep] = useState(1);
   const [loading, setLoading] = useState(false);
-  const [role, setRole] = useState('RESTAURANT'); 
+  const [role, setRole] = useState('RESTAURANT');
   const [zones, setZones] = useState(DEFAULT_ZONES);
+  const [showLoginPassword, setShowLoginPassword] = useState(false);
+  const [showRegPassword, setShowRegPassword] = useState(false);
+  const [authBanner, setAuthBanner] = useState(null);
+  const [heroImgFailed, setHeroImgFailed] = useState(false);
 
-  // Files state for Step 3 uploads
   const [files, setFiles] = useState({
     idCardFront: null,
     idCardBack: null,
@@ -32,7 +67,6 @@ export default function Login({ onLogin }) {
   });
   const [fileErrors, setFileErrors] = useState({});
 
-  // 1. React Hook Form for Login
   const {
     register: registerLogin,
     handleSubmit: handleLoginSubmit,
@@ -43,12 +77,12 @@ export default function Login({ onLogin }) {
     mode: 'onTouched',
   });
 
-  // 2. React Hook Form for Registration
   const {
     register: registerForm,
     handleSubmit: handleRegSubmit,
-    watch,
-    trigger,
+    getValues,
+    setError,
+    clearErrors,
     reset: resetRegForm,
     formState: { errors: regErrors },
   } = useForm({
@@ -81,69 +115,97 @@ export default function Login({ onLogin }) {
       }
     };
     loadZones();
-    return () => { isMounted = false; };
+    return () => {
+      isMounted = false;
+    };
   }, []);
+
+  const switchMode = (registerMode) => {
+    setIsRegister(registerMode);
+    setRegisterStep(1);
+    setAuthBanner(null);
+    setFiles({ idCardFront: null, idCardBack: null, drivingLicense: null });
+    setFileErrors({});
+    clearErrors();
+  };
 
   const handleRoleChange = (newRole) => {
     if (role !== newRole) {
       setRole(newRole);
-      setFiles({ idCardFront: null, idCardBack: null, drivingLicense: null });
+      setFiles((prev) => ({ ...prev, drivingLicense: null }));
       setFileErrors({});
+      clearErrors(['restaurantName', 'address', 'vehicleType']);
     }
-  };
-
-  const toggleAuthMode = () => {
-    setIsRegister(!isRegister);
-    setRegisterStep(1);
-    setFiles({ idCardFront: null, idCardBack: null, drivingLicense: null });
-    setFileErrors({});
   };
 
   const handleFileChange = (e) => {
     const { name, files: selectedFiles } = e.target;
-    const file = selectedFiles[0];
-    if (file) {
-      setFiles(prev => ({ ...prev, [name]: file }));
-      setFileErrors(prev => ({ ...prev, [name]: null }));
+    const file = selectedFiles?.[0];
+    if (!file) return;
+    if (file.size > 10 * 1024 * 1024) {
+      setFileErrors((prev) => ({ ...prev, [name]: 'File must be smaller than 10 MB' }));
+      return;
     }
+    setFiles((prev) => ({ ...prev, [name]: file }));
+    setFileErrors((prev) => ({ ...prev, [name]: null }));
   };
 
-  // Step wizard validation using Zod
-  const handleNextStep = async () => {
+  const clearFile = (name) => {
+    setFiles((prev) => ({ ...prev, [name]: null }));
+    setFileErrors((prev) => ({ ...prev, [name]: null }));
+  };
+
+  const applyZodIssuesToForm = (issues) => {
+    issues.forEach((issue) => {
+      const field = issue.path?.[0];
+      if (field) {
+        setError(String(field), { type: 'manual', message: issue.message });
+      }
+    });
+  };
+
+  const handleNextStep = () => {
+    setAuthBanner(null);
+    const values = getValues();
+
     if (registerStep === 1) {
-      const isValid = await trigger(['fullName', 'email', 'password', 'phone']);
-      const currentValues = {
-        fullName: watch('fullName'),
-        email: watch('email'),
-        password: watch('password'),
-        phone: watch('phone'),
-      };
-      const parsed = partnerRegisterStep1Schema.safeParse(currentValues);
-      if (!isValid || !parsed.success) {
-        toast.warning('Please resolve the highlighted fields before proceeding.', 'Incomplete Step 1');
+      const fields = ['fullName', 'email', 'password', 'phone'];
+      clearErrors(fields);
+      const parsed = partnerRegisterStep1Schema.safeParse({
+        fullName: values.fullName,
+        email: values.email,
+        password: values.password,
+        phone: values.phone,
+      });
+
+      if (!parsed.success) {
+        applyZodIssuesToForm(parsed.error.issues);
+        toast.warning(parsed.error.issues[0]?.message || 'Please check the highlighted fields.', 'Incomplete Step');
         return;
       }
       setRegisterStep(2);
     } else if (registerStep === 2) {
-      const currentValues = {
-        zone: watch('zone'),
-        restaurantName: role === 'RESTAURANT' ? watch('restaurantName') : undefined,
-        address: role === 'RESTAURANT' ? watch('address') : undefined,
-        vehicleType: role === 'RIDER' ? watch('vehicleType') : undefined,
-      };
-      const parsed = partnerRegisterStep2Schema.safeParse(currentValues);
+      const fields = ['zone', 'restaurantName', 'address', 'vehicleType'];
+      clearErrors(fields);
+      const parsed = partnerRegisterStep2Schema.safeParse({
+        zone: values.zone,
+        restaurantName: role === 'RESTAURANT' ? values.restaurantName : undefined,
+        address: role === 'RESTAURANT' ? values.address : undefined,
+        vehicleType: role === 'RIDER' ? values.vehicleType : undefined,
+      });
+
       if (!parsed.success) {
-        const firstError = parsed.error.issues[0]?.message || 'Please fill in all operations fields.';
-        toast.warning(firstError, 'Incomplete Step 2');
+        applyZodIssuesToForm(parsed.error.issues);
+        toast.warning(parsed.error.issues[0]?.message || 'Please complete your operations details.', 'Incomplete Step');
         return;
       }
       setRegisterStep(3);
     }
   };
 
-  // Execute Login
   const onExecuteLogin = async (data) => {
     setLoading(true);
+    setAuthBanner(null);
     try {
       const res = await fetch(`${API_URL}/auth/login`, {
         method: 'POST',
@@ -151,55 +213,65 @@ export default function Login({ onLogin }) {
         body: JSON.stringify({ email: data.email, password: data.password }),
       });
 
-      const resData = await res.json();
+      const resData = await res.json().catch(() => ({}));
 
       if (res.ok && resData.token) {
         localStorage.setItem('token', resData.token);
         let appRole = 'vendor';
         if (resData.role === 'ADMIN') appRole = 'admin';
         if (resData.role === 'RIDER') appRole = 'rider';
-        
+
         toast.success(`Welcome back, ${resData.name || 'User'}!`, 'Login Successful');
         onLogin({ id: resData._id, name: resData.name, role: appRole, token: resData.token });
       } else {
         if (res.status === 403 && resData.status === 'PENDING') {
-          toast.info('Your partner documents are currently under review by our operations team.', 'Account Pending');
+          const msg = 'Your partner application is still under review by our operations team.';
+          setAuthBanner({ type: 'info', message: msg });
+          toast.info(msg, 'Account Pending');
         } else if (res.status === 403 && resData.message?.includes('suspended')) {
-          toast.error('This account is currently suspended. Please contact partner support.', 'Account Suspended');
+          const msg = 'This account is currently suspended. Please contact partner support.';
+          setAuthBanner({ type: 'error', message: msg });
+          toast.error(msg, 'Account Suspended');
         } else {
-          toast.error(resData.message || 'Invalid email or password credentials.', 'Authentication Failed');
+          const msg = resData.message || 'Invalid email or password. Please verify your credentials.';
+          setAuthBanner({ type: 'error', message: msg });
+          toast.error(msg, 'Authentication Failed');
         }
       }
     } catch {
-      toast.error('Unable to reach the authentication server. Please check your network.', 'Connection Error');
+      const msg = 'Unable to reach the authentication server. Please check your connection.';
+      setAuthBanner({ type: 'error', message: msg });
+      toast.error(msg, 'Connection Error');
     } finally {
       setLoading(false);
     }
   };
 
-  // Execute Partner Registration
   const onExecuteRegister = async (formValues) => {
-    // Validate Step 3 Zod Schema
-    const step3Values = {
+    setAuthBanner(null);
+    clearErrors(['momoProvider', 'momoNumber', 'momoAccountName']);
+
+    const parsedStep3 = partnerRegisterStep3Schema.safeParse({
       momoProvider: formValues.momoProvider,
       momoNumber: formValues.momoNumber,
       momoAccountName: formValues.momoAccountName,
-    };
-    const parsedStep3 = partnerRegisterStep3Schema.safeParse(step3Values);
+    });
+
     if (!parsedStep3.success) {
-      const msg = parsedStep3.error.issues[0]?.message || 'Please check your payout credentials.';
-      toast.warning(msg, 'Incomplete Payout Info');
+      applyZodIssuesToForm(parsedStep3.error.issues);
+      toast.warning(parsedStep3.error.issues[0]?.message || 'Please verify your payout details.', 'Incomplete Payout Info');
       return;
     }
 
-    // Validate Documents
-    const errors = {};
-    if (!files.idCardFront) errors.idCardFront = 'National ID (Front) upload is required';
-    if (!files.idCardBack) errors.idCardBack = 'National ID (Back) upload is required';
-    if (role === 'RIDER' && !files.drivingLicense) errors.drivingLicense = 'Driving license upload is required for riders';
+    const docErrors = {};
+    if (!files.idCardFront) docErrors.idCardFront = 'National ID (Front) is required';
+    if (!files.idCardBack) docErrors.idCardBack = 'National ID (Back) is required';
+    if (role === 'RIDER' && !files.drivingLicense) {
+      docErrors.drivingLicense = 'Valid driving license is required for riders';
+    }
 
-    if (Object.keys(errors).length > 0) {
-      setFileErrors(errors);
+    if (Object.keys(docErrors).length > 0) {
+      setFileErrors(docErrors);
       toast.warning('Please upload all required verification documents.', 'Missing Documents');
       return;
     }
@@ -223,7 +295,7 @@ export default function Login({ onLogin }) {
       payload.append('vehicle_type', formValues.vehicleType);
       if (files.drivingLicense) payload.append('drivingLicense', files.drivingLicense);
     }
-    
+
     if (role === 'RESTAURANT') {
       payload.append('restaurant_name', formValues.restaurantName);
       payload.append('address', formValues.address);
@@ -235,440 +307,722 @@ export default function Login({ onLogin }) {
         body: payload,
       });
 
-      const data = await res.json();
+      const data = await res.json().catch(() => ({}));
 
       if (res.ok) {
         setIsRegister(false);
         setRegisterStep(1);
         resetRegForm();
         setFiles({ idCardFront: null, idCardBack: null, drivingLicense: null });
+        setFileErrors({});
+        setAuthBanner({
+          type: 'success',
+          message: 'Application submitted! You can sign in once an administrator approves your account.',
+        });
         toast.success(
-          'Your partner application has been submitted! An administrator will review your credentials shortly.',
+          'Your partner application has been submitted for review.',
           'Application Received'
         );
       } else {
-        toast.error(data.message || 'Failed to submit registration. Please verify details.', 'Registration Rejected');
+        const msg = data.message || 'Failed to submit application. Please verify your details.';
+        setAuthBanner({ type: 'error', message: msg });
+        toast.error(msg, 'Registration Rejected');
       }
     } catch {
-      toast.error('Server is temporarily unreachable. Please try again in a few moments.', 'Network Error');
+      const msg = 'Server is temporarily unreachable. Please try again shortly.';
+      setAuthBanner({ type: 'error', message: msg });
+      toast.error(msg, 'Network Error');
     } finally {
       setLoading(false);
     }
   };
 
-  const FileInput = ({ name, label }) => {
+  const renderFieldLabel = (htmlFor, text, hint) => (
+    <div className="flex items-center justify-between mb-1.5">
+      <label htmlFor={htmlFor} className="text-xs font-semibold text-slate-700">
+        {text}
+      </label>
+      {hint && <span className="text-[11px] text-slate-400">{hint}</span>}
+    </div>
+  );
+
+  const renderFileDropzone = (name, label, required = true) => {
     const file = files[name];
     const err = fileErrors[name];
     return (
-      <div className="relative">
-        <input 
-          type="file" 
+      <div>
+        <input
+          type="file"
           name={name}
           accept="image/jpeg, image/png, application/pdf"
           onChange={handleFileChange}
-          className="hidden" 
+          className="hidden"
           id={`file-${name}`}
         />
-        <label 
-          htmlFor={`file-${name}`}
-          className={`flex items-center justify-between w-full p-4 rounded-xl border-2 border-dashed cursor-pointer transition-all ${
-            file 
-              ? 'bg-indigo-50 border-indigo-200' 
-              : err 
-                ? 'bg-rose-50/50 border-rose-300' 
-                : 'bg-white border-slate-200 hover:border-indigo-400 hover:bg-slate-50'
+        <div
+          className={`flex items-center justify-between w-full px-3.5 py-3 rounded-xl border transition-colors min-h-[52px] ${
+            file
+              ? 'bg-indigo-50/70 border-indigo-200'
+              : err
+                ? 'bg-rose-50/50 border-rose-300'
+                : 'bg-white border-slate-200 hover:border-slate-300'
           }`}
         >
-          <div className="flex items-center gap-3">
-            <UploadCloud className={file ? 'text-indigo-600' : err ? 'text-rose-500' : 'text-slate-400'} size={20} />
-            <div className="flex flex-col">
-              <span className={`text-xs font-bold ${file ? 'text-indigo-900' : 'text-slate-700'}`}>{label}</span>
-              <span className="text-[9px] text-slate-400 font-medium">{file ? file.name : 'PDF, JPG, PNG'}</span>
+          <label
+            htmlFor={`file-${name}`}
+            className="flex items-center gap-3 flex-1 min-w-0 cursor-pointer"
+          >
+            <div
+              className={`w-9 h-9 rounded-lg flex items-center justify-center shrink-0 ${
+                file
+                  ? 'bg-indigo-600 text-white'
+                  : err
+                    ? 'bg-rose-100 text-rose-600'
+                    : 'bg-slate-100 text-slate-500'
+              }`}
+            >
+              {file ? <FileText size={16} /> : <UploadCloud size={16} />}
             </div>
-          </div>
-          {file && <CheckCircle2 className="text-indigo-500" size={18} />}
-        </label>
+            <div className="min-w-0 flex-1">
+              <p className="text-xs font-semibold text-slate-800 truncate">
+                {label}
+                {required && <span className="text-rose-500 ml-0.5">*</span>}
+              </p>
+              <p className="text-[11px] text-slate-500 truncate">
+                {file ? `${file.name} · ${formatBytes(file.size)}` : 'Click to upload PDF, JPG, or PNG'}
+              </p>
+            </div>
+          </label>
+          {file ? (
+            <button
+              type="button"
+              onClick={() => clearFile(name)}
+              aria-label={`Remove ${label}`}
+              className="ml-2 p-1.5 rounded-lg text-slate-400 hover:text-rose-600 hover:bg-white transition-colors shrink-0 cursor-pointer"
+            >
+              <X size={15} />
+            </button>
+          ) : (
+            <label
+              htmlFor={`file-${name}`}
+              className="ml-2 px-2.5 py-1 text-[11px] font-semibold text-indigo-700 bg-indigo-50 rounded-md cursor-pointer hover:bg-indigo-100 transition-colors whitespace-nowrap shrink-0"
+            >
+              Browse
+            </label>
+          )}
+        </div>
         <FormError message={err} />
       </div>
     );
   };
 
+  const inputBaseClass = (hasError) =>
+    `w-full bg-white border rounded-xl py-2.5 pl-10 pr-4 text-sm font-medium text-slate-900 placeholder:text-slate-400 outline-none transition-colors min-h-[44px] ${
+      hasError
+        ? 'border-rose-400 bg-rose-50/20 focus:border-rose-500 focus:ring-2 focus:ring-rose-500/15'
+        : 'border-slate-200 hover:border-slate-300 focus:border-indigo-600 focus:ring-2 focus:ring-indigo-600/15'
+    }`;
+
   return (
-    <div className="min-h-screen flex bg-white font-sans overflow-y-auto">
-      
-      {/* 👈 LEFT SIDE: FORM */}
-      <div className="w-full lg:w-1/2 flex items-center justify-center p-4 sm:p-8 lg:p-12 relative z-10 my-auto">
-        <div className="w-full max-w-md space-y-6 py-6">
-          
-          <div className="mb-6">
-            <h1 className="text-3xl sm:text-4xl font-black text-slate-900 italic tracking-tighter uppercase mb-2">
-              {isRegister ? 'Partner Sign Up' : 'Portal Login'}
-            </h1>
-            <p className="text-xs font-bold text-slate-400 uppercase tracking-widest flex items-center justify-between">
-              {isRegister 
-                ? `Step ${registerStep} of 3: ${registerStep === 1 ? 'Identity' : registerStep === 2 ? 'Operations' : 'Payouts & Docs'}` 
-                : 'Secure Admin, Vendor & Rider Access'}
-            </p>
-            {isRegister && (
-              <div className="w-full h-1.5 bg-slate-100 rounded-full mt-4 overflow-hidden flex">
-                <div className={`h-full bg-indigo-600 transition-all duration-500 ${registerStep === 1 ? 'w-1/3' : registerStep === 2 ? 'w-2/3' : 'w-full'}`} />
-              </div>
-            )}
+    <div className="min-h-screen w-full flex flex-col md:flex-row bg-white font-sans">
+      {/* LEFT PANEL: 50vw on md+ */}
+      <div className="w-full md:w-[50vw] md:min-h-screen flex flex-col justify-between px-5 sm:px-8 lg:px-14 py-6 md:py-8 bg-white order-2 md:order-1">
+        {/* Top Brand + Segmented Auth Mode Switch */}
+        <div className="w-full max-w-md mx-auto flex items-center justify-between gap-4">
+          <div className="flex items-center gap-2.5">
+            <div className="w-8 h-8 rounded-lg bg-slate-900 text-white flex items-center justify-center font-bold text-sm">
+              Z
+            </div>
+            <span className="text-base font-bold tracking-tight text-slate-900 whitespace-nowrap">
+              Zamdey
+            </span>
           </div>
 
-          {/* 🔑 LOGIN FORM (React Hook Form + Zod) */}
+          <div
+            role="tablist"
+            aria-label="Authentication mode"
+            className="inline-flex items-center p-1 bg-slate-100 rounded-lg border border-slate-200/70"
+          >
+            <button
+              type="button"
+              role="tab"
+              aria-selected={!isRegister}
+              onClick={() => switchMode(false)}
+              className={`px-3 py-1.5 text-xs font-semibold rounded-md transition-colors whitespace-nowrap shrink-0 cursor-pointer ${
+                !isRegister
+                  ? 'bg-white text-slate-900 shadow-xs'
+                  : 'text-slate-600 hover:text-slate-900'
+              }`}
+            >
+              Sign in
+            </button>
+            <button
+              type="button"
+              role="tab"
+              aria-selected={isRegister}
+              onClick={() => switchMode(true)}
+              className={`px-3 py-1.5 text-xs font-semibold rounded-md transition-colors whitespace-nowrap shrink-0 cursor-pointer ${
+                isRegister
+                  ? 'bg-white text-slate-900 shadow-xs'
+                  : 'text-slate-600 hover:text-slate-900'
+              }`}
+            >
+              Apply as partner
+            </button>
+          </div>
+        </div>
+
+        {/* Main Form Container */}
+        <div className="w-full max-w-md mx-auto my-auto py-8">
+          <div className="mb-6">
+            <h2 className="text-2xl sm:text-3xl font-bold tracking-tight text-slate-900">
+              {isRegister ? 'Become a Zamdey partner' : 'Sign in to your portal'}
+            </h2>
+            <p className="text-sm text-slate-500 mt-1.5">
+              {isRegister
+                ? 'Complete the three steps below to register your restaurant or rider profile.'
+                : 'Access your Admin, Vendor, or Rider operations workspace.'}
+            </p>
+          </div>
+
+          {/* Inline Feedback Banner */}
+          {authBanner && (
+            <div
+              role="alert"
+              className={`mb-5 p-3.5 rounded-xl border flex items-start gap-2.5 text-xs font-medium ${
+                authBanner.type === 'success'
+                  ? 'bg-emerald-50 border-emerald-200 text-emerald-800'
+                  : authBanner.type === 'info'
+                    ? 'bg-indigo-50 border-indigo-200 text-indigo-800'
+                    : 'bg-rose-50 border-rose-200 text-rose-800'
+              }`}
+            >
+              {authBanner.type === 'success' ? (
+                <CheckCircle2 size={16} className="shrink-0 mt-0.5 text-emerald-600" />
+              ) : (
+                <AlertCircle
+                  size={16}
+                  className={`shrink-0 mt-0.5 ${
+                    authBanner.type === 'info' ? 'text-indigo-600' : 'text-rose-600'
+                  }`}
+                />
+              )}
+              <span>{authBanner.message}</span>
+            </div>
+          )}
+
+          {/* LOGIN VIEW */}
           {!isRegister ? (
-            <form onSubmit={handleLoginSubmit(onExecuteLogin)} className="space-y-4">
+            <form onSubmit={handleLoginSubmit(onExecuteLogin)} className="space-y-4" noValidate>
               <div>
-                <div className="relative group">
-                  <Mail className="absolute left-5 top-1/2 -translate-y-1/2 text-slate-400" size={18} />
-                  <input 
-                    type="email" 
-                    placeholder="Email Address" 
+                {renderFieldLabel('login-email', 'Email address')}
+                <div className="relative">
+                  <Mail
+                    className="absolute left-3.5 top-1/2 -translate-y-1/2 text-slate-400 pointer-events-none"
+                    size={16}
+                  />
+                  <input
+                    id="login-email"
+                    type="email"
+                    autoComplete="email"
+                    placeholder="you@company.com"
                     {...registerLogin('email')}
-                    className={`w-full bg-slate-50 border-2 rounded-2xl py-4 pl-12 pr-6 font-bold text-slate-900 outline-none transition-all ${
-                      loginErrors.email ? 'border-rose-400 bg-rose-50/20' : 'border-slate-100 focus:border-indigo-600'
-                    }`}
+                    className={inputBaseClass(loginErrors.email)}
                   />
                 </div>
                 <FormError message={loginErrors.email?.message} />
               </div>
 
               <div>
-                <div className="relative group">
-                  <Lock className="absolute left-5 top-1/2 -translate-y-1/2 text-slate-400" size={18} />
-                  <input 
-                    type="password" 
-                    placeholder="Secure Password" 
-                    {...registerLogin('password')}
-                    className={`w-full bg-slate-50 border-2 rounded-2xl py-4 pl-12 pr-6 font-bold text-slate-900 outline-none transition-all ${
-                      loginErrors.password ? 'border-rose-400 bg-rose-50/20' : 'border-slate-100 focus:border-indigo-600'
-                    }`}
+                {renderFieldLabel('login-password', 'Password')}
+                <div className="relative">
+                  <Lock
+                    className="absolute left-3.5 top-1/2 -translate-y-1/2 text-slate-400 pointer-events-none"
+                    size={16}
                   />
+                  <input
+                    id="login-password"
+                    type={showLoginPassword ? 'text' : 'password'}
+                    autoComplete="current-password"
+                    placeholder="Enter your password"
+                    {...registerLogin('password')}
+                    className={`${inputBaseClass(loginErrors.password)} pr-11`}
+                  />
+                  <button
+                    type="button"
+                    onClick={() => setShowLoginPassword((prev) => !prev)}
+                    aria-label={showLoginPassword ? 'Hide password' : 'Show password'}
+                    className="absolute right-2.5 top-1/2 -translate-y-1/2 p-1.5 text-slate-400 hover:text-slate-700 rounded-md transition-colors cursor-pointer"
+                  >
+                    {showLoginPassword ? <EyeOff size={16} /> : <Eye size={16} />}
+                  </button>
                 </div>
                 <FormError message={loginErrors.password?.message} />
               </div>
 
-              <button 
-                type="submit" 
-                disabled={loading} 
-                className="w-full bg-slate-900 text-white py-5 rounded-2xl font-black text-xs uppercase tracking-[0.2em] shadow-xl hover:bg-indigo-600 active:scale-95 transition-all flex items-center justify-center gap-3 disabled:opacity-60 cursor-pointer"
+              <button
+                type="submit"
+                disabled={loading}
+                className="w-full mt-2 bg-slate-900 text-white py-3 px-4 rounded-xl font-semibold text-sm hover:bg-indigo-700 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-indigo-600 focus-visible:ring-offset-2 active:scale-[0.99] transition-all flex items-center justify-center gap-2 disabled:opacity-60 min-h-[46px] cursor-pointer"
               >
-                {loading ? <Loader2 className="animate-spin" size={18} /> : <>Enter Portal <ChevronRight size={16} strokeWidth={3} /></>}
+                {loading ? (
+                  <>
+                    <Loader2 className="animate-spin" size={17} />
+                    <span>Signing in...</span>
+                  </>
+                ) : (
+                  <>
+                    <span>Sign in to portal</span>
+                    <ArrowRight size={16} />
+                  </>
+                )}
               </button>
             </form>
           ) : (
-            /* 📝 PARTNER REGISTRATION FORM (React Hook Form + Zod) */
-            <form onSubmit={handleRegSubmit(onExecuteRegister)} className="space-y-4">
-              
-              {/* STEP 1: IDENTITY & ROLE */}
-              {registerStep === 1 && (
-                <div className="space-y-4">
-                  <div className="grid grid-cols-2 gap-3 mb-2">
-                    <button 
-                      type="button" 
-                      onClick={() => handleRoleChange('RESTAURANT')} 
-                      className={`p-4 rounded-xl border-2 flex flex-col items-center justify-center gap-2 transition-all ${
-                        role === 'RESTAURANT' 
-                          ? 'border-indigo-600 bg-indigo-50 text-indigo-700 shadow-sm' 
-                          : 'border-slate-100 bg-slate-50 text-slate-400 opacity-60 hover:opacity-100'
+            /* REGISTRATION VIEW */
+            <div className="space-y-5">
+              {/* Interactive 3-Step Indicator */}
+              <nav aria-label="Registration steps" className="grid grid-cols-3 gap-2">
+                {REGISTER_STEPS.map((step) => {
+                  const isCompleted = registerStep > step.id;
+                  const isCurrent = registerStep === step.id;
+                  const canJumpBack = step.id < registerStep;
+                  return (
+                    <button
+                      key={step.id}
+                      type="button"
+                      disabled={!canJumpBack}
+                      onClick={() => canJumpBack && setRegisterStep(step.id)}
+                      className={`flex items-center gap-2 px-2.5 py-2 rounded-lg border text-left transition-colors ${
+                        isCurrent
+                          ? 'border-indigo-600 bg-indigo-50/70 text-indigo-900'
+                          : isCompleted
+                            ? 'border-emerald-200 bg-emerald-50/60 text-emerald-800 hover:bg-emerald-50 cursor-pointer'
+                            : 'border-slate-200 bg-slate-50 text-slate-400 cursor-default'
                       }`}
                     >
-                      <Store size={24} />
-                      <span className="text-[10px] font-black uppercase tracking-widest">Vendor Partner</span>
-                    </button>
-                    <button 
-                      type="button" 
-                      onClick={() => handleRoleChange('RIDER')} 
-                      className={`p-4 rounded-xl border-2 flex flex-col items-center justify-center gap-2 transition-all ${
-                        role === 'RIDER' 
-                          ? 'border-emerald-600 bg-emerald-50 text-emerald-700 shadow-sm' 
-                          : 'border-slate-100 bg-slate-50 text-slate-400 opacity-60 hover:opacity-100'
-                      }`}
-                    >
-                      <Bike size={24} />
-                      <span className="text-[10px] font-black uppercase tracking-widest">Rider Fleet</span>
-                    </button>
-                  </div>
-
-                  <div>
-                    <div className="relative group">
-                      <User className="absolute left-5 top-1/2 -translate-y-1/2 text-slate-400" size={18} />
-                      <input 
-                        placeholder="Legal Full Name" 
-                        {...registerForm('fullName')}
-                        className={`w-full bg-slate-50 border-2 rounded-2xl py-4 pl-12 pr-6 font-bold text-slate-900 outline-none transition-all ${
-                          regErrors.fullName ? 'border-rose-400 bg-rose-50/20' : 'border-slate-100 focus:border-indigo-600'
+                      <span
+                        className={`w-5 h-5 rounded-full text-[11px] font-bold flex items-center justify-center shrink-0 ${
+                          isCurrent
+                            ? 'bg-indigo-600 text-white'
+                            : isCompleted
+                              ? 'bg-emerald-600 text-white'
+                              : 'bg-slate-200 text-slate-500'
                         }`}
-                      />
-                    </div>
-                    <FormError message={regErrors.fullName?.message} />
-                  </div>
-
-                  <div>
-                    <div className="relative group">
-                      <Mail className="absolute left-5 top-1/2 -translate-y-1/2 text-slate-400" size={18} />
-                      <input 
-                        type="email" 
-                        placeholder="Email Address" 
-                        {...registerForm('email')}
-                        className={`w-full bg-slate-50 border-2 rounded-2xl py-4 pl-12 pr-6 font-bold text-slate-900 outline-none transition-all ${
-                          regErrors.email ? 'border-rose-400 bg-rose-50/20' : 'border-slate-100 focus:border-indigo-600'
-                        }`}
-                      />
-                    </div>
-                    <FormError message={regErrors.email?.message} />
-                  </div>
-
-                  <div>
-                    <div className="relative group">
-                      <Lock className="absolute left-5 top-1/2 -translate-y-1/2 text-slate-400" size={18} />
-                      <input 
-                        type="password" 
-                        placeholder="Secure Password (min 6 chars)" 
-                        {...registerForm('password')}
-                        className={`w-full bg-slate-50 border-2 rounded-2xl py-4 pl-12 pr-6 font-bold text-slate-900 outline-none transition-all ${
-                          regErrors.password ? 'border-rose-400 bg-rose-50/20' : 'border-slate-100 focus:border-indigo-600'
-                        }`}
-                      />
-                    </div>
-                    <FormError message={regErrors.password?.message} />
-                  </div>
-
-                  <div>
-                    <div className="relative group">
-                      <Phone className="absolute left-5 top-1/2 -translate-y-1/2 text-slate-400" size={18} />
-                      <input 
-                        type="tel" 
-                        placeholder="e.g. 670 123 456" 
-                        {...registerForm('phone')}
-                        className={`w-full bg-slate-50 border-2 rounded-2xl py-4 pl-12 pr-6 font-bold text-slate-900 outline-none transition-all ${
-                          regErrors.phone ? 'border-rose-400 bg-rose-50/20' : 'border-slate-100 focus:border-indigo-600'
-                        }`}
-                      />
-                    </div>
-                    <FormError message={regErrors.phone?.message} />
-                  </div>
-                </div>
-              )}
-
-              {/* STEP 2: OPERATIONS */}
-              {registerStep === 2 && (
-                <div className="space-y-4">
-                  <div>
-                    <div className="relative group">
-                      <MapPin className="absolute left-5 top-1/2 -translate-y-1/2 text-slate-400" size={18} />
-                      <select 
-                        {...registerForm('zone')}
-                        className="w-full bg-slate-50 border-2 border-slate-100 rounded-2xl py-4 pl-12 pr-6 font-bold text-slate-900 outline-none focus:border-indigo-600 appearance-none cursor-pointer"
                       >
-                        <option value="">Select Primary Operating Zone</option>
-                        {zones.map(z => <option key={z.id} value={z.name}>{z.name}</option>)}
-                      </select>
-                    </div>
-                    <FormError message={regErrors.zone?.message} />
-                  </div>
+                        {isCompleted ? <Check size={12} strokeWidth={3} /> : step.id}
+                      </span>
+                      <span className="text-xs font-semibold truncate">{step.title}</span>
+                    </button>
+                  );
+                })}
+              </nav>
 
-                  {role === 'RESTAURANT' && (
-                    <>
-                      <div>
-                        <div className="relative group">
-                          <Store className="absolute left-5 top-1/2 -translate-y-1/2 text-slate-400" size={18} />
-                          <input 
-                            placeholder="Restaurant Trade Name (e.g. Mama's Kitchen)" 
-                            {...registerForm('restaurantName')}
-                            className="w-full bg-slate-50 border-2 border-slate-100 rounded-2xl py-4 pl-12 pr-6 font-bold text-slate-900 outline-none focus:border-indigo-600"
-                          />
-                        </div>
-                        <FormError message={regErrors.restaurantName?.message} />
-                      </div>
-                      
-                      <div>
-                        <div className="relative group">
-                          <Building className="absolute left-5 top-1/2 -translate-y-1/2 text-slate-400" size={18} />
-                          <input 
-                            placeholder="Detailed Street Address (e.g. Commercial Ave, near Total)" 
-                            {...registerForm('address')}
-                            className="w-full bg-slate-50 border-2 border-slate-100 rounded-2xl py-4 pl-12 pr-6 font-bold text-slate-900 outline-none focus:border-indigo-600"
-                          />
-                        </div>
-                        <FormError message={regErrors.address?.message} />
-                      </div>
-                    </>
-                  )}
-
-                  {role === 'RIDER' && (
+              <form onSubmit={handleRegSubmit(onExecuteRegister)} className="space-y-4" noValidate>
+                {/* STEP 1: ACCOUNT & ROLE */}
+                {registerStep === 1 && (
+                  <div className="space-y-4">
                     <div>
-                      <div className="relative group">
-                        <Briefcase className="absolute left-5 top-1/2 -translate-y-1/2 text-slate-400" size={18} />
-                        <select 
-                          {...registerForm('vehicleType')}
-                          className="w-full bg-slate-50 border-2 border-slate-100 rounded-2xl py-4 pl-12 pr-6 font-bold text-slate-900 outline-none focus:border-indigo-600 appearance-none cursor-pointer"
+                      {renderFieldLabel(undefined, 'Partner type')}
+                      <div className="grid grid-cols-2 gap-3">
+                        <button
+                          type="button"
+                          onClick={() => handleRoleChange('RESTAURANT')}
+                          className={`p-3.5 rounded-xl border text-left flex items-start gap-3 transition-all cursor-pointer min-h-[68px] ${
+                            role === 'RESTAURANT'
+                              ? 'border-indigo-600 bg-indigo-50/60 ring-1 ring-indigo-600'
+                              : 'border-slate-200 bg-white hover:border-slate-300'
+                          }`}
                         >
-                          <option value="BIKE">Motorbike (Express Fleet)</option>
-                          <option value="CAR">Car / Van (High Capacity)</option>
-                        </select>
-                      </div>
-                      <p className="text-[10px] font-bold text-slate-400 mt-1.5 ml-2 uppercase tracking-widest">
-                        Designated delivery vehicle
-                      </p>
-                    </div>
-                  )}
-                </div>
-              )}
+                          <div
+                            className={`p-2 rounded-lg shrink-0 ${
+                              role === 'RESTAURANT'
+                                ? 'bg-indigo-600 text-white'
+                                : 'bg-slate-100 text-slate-500'
+                            }`}
+                          >
+                            <Store size={18} />
+                          </div>
+                          <div>
+                            <p className="text-xs font-bold text-slate-900">Vendor</p>
+                            <p className="text-[11px] text-slate-500 leading-tight mt-0.5">
+                              Restaurant or kitchen
+                            </p>
+                          </div>
+                        </button>
 
-              {/* STEP 3: FINANCIALS & DOCS */}
-              {registerStep === 3 && (
-                <div className="space-y-4">
-                  <div className="p-4 bg-emerald-50/50 rounded-2xl border border-emerald-100 space-y-3">
-                    <p className="text-[10px] font-black uppercase text-emerald-700 tracking-widest flex items-center gap-2 border-b border-emerald-100 pb-2">
-                      <Wallet size={13} /> MoMo Payout Account
-                    </p>
-                    <div className="grid grid-cols-2 gap-3">
-                      <select 
-                        {...registerForm('momoProvider')} 
-                        className="w-full bg-white border border-slate-200 rounded-xl py-3 px-3 text-xs font-bold outline-none focus:border-emerald-500"
-                      >
-                        <option value="MTN">MTN MoMo</option>
-                        <option value="ORANGE">Orange Money</option>
-                      </select>
-                      <input 
-                        placeholder="670 000 000" 
-                        {...registerForm('momoNumber')} 
-                        className="w-full bg-white border border-slate-200 rounded-xl py-3 px-3 text-xs font-bold outline-none focus:border-emerald-500" 
-                      />
+                        <button
+                          type="button"
+                          onClick={() => handleRoleChange('RIDER')}
+                          className={`p-3.5 rounded-xl border text-left flex items-start gap-3 transition-all cursor-pointer min-h-[68px] ${
+                            role === 'RIDER'
+                              ? 'border-indigo-600 bg-indigo-50/60 ring-1 ring-indigo-600'
+                              : 'border-slate-200 bg-white hover:border-slate-300'
+                          }`}
+                        >
+                          <div
+                            className={`p-2 rounded-lg shrink-0 ${
+                              role === 'RIDER'
+                                ? 'bg-indigo-600 text-white'
+                                : 'bg-slate-100 text-slate-500'
+                            }`}
+                          >
+                            <Bike size={18} />
+                          </div>
+                          <div>
+                            <p className="text-xs font-bold text-slate-900">Rider</p>
+                            <p className="text-[11px] text-slate-500 leading-tight mt-0.5">
+                              Delivery courier
+                            </p>
+                          </div>
+                        </button>
+                      </div>
                     </div>
-                    <FormError message={regErrors.momoNumber?.message} />
 
                     <div>
-                      <input 
-                        placeholder="Account Subscriber Name (e.g. John Doe)" 
-                        {...registerForm('momoAccountName')} 
-                        className="w-full bg-white border border-slate-200 rounded-xl py-3 px-3 text-xs font-bold outline-none focus:border-emerald-500" 
-                      />
-                      <FormError message={regErrors.momoAccountName?.message} />
+                      {renderFieldLabel('reg-fullname', 'Legal full name')}
+                      <div className="relative">
+                        <User
+                          className="absolute left-3.5 top-1/2 -translate-y-1/2 text-slate-400 pointer-events-none"
+                          size={16}
+                        />
+                        <input
+                          id="reg-fullname"
+                          autoComplete="name"
+                          placeholder="e.g. Jean-Paul Kamga"
+                          {...registerForm('fullName')}
+                          className={inputBaseClass(regErrors.fullName)}
+                        />
+                      </div>
+                      <FormError message={regErrors.fullName?.message} />
+                    </div>
+
+                    <div className="grid grid-cols-1 sm:grid-cols-2 gap-3.5">
+                      <div>
+                        {renderFieldLabel('reg-email', 'Email address')}
+                        <div className="relative">
+                          <Mail
+                            className="absolute left-3.5 top-1/2 -translate-y-1/2 text-slate-400 pointer-events-none"
+                            size={16}
+                          />
+                          <input
+                            id="reg-email"
+                            type="email"
+                            autoComplete="email"
+                            placeholder="name@domain.com"
+                            {...registerForm('email')}
+                            className={inputBaseClass(regErrors.email)}
+                          />
+                        </div>
+                        <FormError message={regErrors.email?.message} />
+                      </div>
+
+                      <div>
+                        {renderFieldLabel('reg-phone', 'Phone number')}
+                        <div className="relative">
+                          <Phone
+                            className="absolute left-3.5 top-1/2 -translate-y-1/2 text-slate-400 pointer-events-none"
+                            size={16}
+                          />
+                          <input
+                            id="reg-phone"
+                            type="tel"
+                            autoComplete="tel"
+                            placeholder="670 123 456"
+                            {...registerForm('phone')}
+                            className={inputBaseClass(regErrors.phone)}
+                          />
+                        </div>
+                        <FormError message={regErrors.phone?.message} />
+                      </div>
+                    </div>
+
+                    <div>
+                      {renderFieldLabel('reg-password', 'Create password', 'Min 6 characters')}
+                      <div className="relative">
+                        <Lock
+                          className="absolute left-3.5 top-1/2 -translate-y-1/2 text-slate-400 pointer-events-none"
+                          size={16}
+                        />
+                        <input
+                          id="reg-password"
+                          type={showRegPassword ? 'text' : 'password'}
+                          autoComplete="new-password"
+                          placeholder="Choose a secure password"
+                          {...registerForm('password')}
+                          className={`${inputBaseClass(regErrors.password)} pr-11`}
+                        />
+                        <button
+                          type="button"
+                          onClick={() => setShowRegPassword((prev) => !prev)}
+                          aria-label={showRegPassword ? 'Hide password' : 'Show password'}
+                          className="absolute right-2.5 top-1/2 -translate-y-1/2 p-1.5 text-slate-400 hover:text-slate-700 rounded-md transition-colors cursor-pointer"
+                        >
+                          {showRegPassword ? <EyeOff size={16} /> : <Eye size={16} />}
+                        </button>
+                      </div>
+                      <FormError message={regErrors.password?.message} />
                     </div>
                   </div>
+                )}
 
-                  <div className="p-4 bg-slate-50 rounded-2xl border border-slate-100 space-y-3">
-                    <p className="text-[10px] font-black uppercase text-slate-400 tracking-widest flex items-center gap-2 border-b border-slate-200 pb-2">
-                      <FileText size={13} /> Identity Documents
-                    </p>
-                    
-                    <FileInput name="idCardFront" label="National ID Card (Front)" />
-                    <FileInput name="idCardBack" label="National ID Card (Back)" />
-                    
+                {/* STEP 2: OPERATIONS */}
+                {registerStep === 2 && (
+                  <div className="space-y-4">
+                    <div>
+                      {renderFieldLabel('reg-zone', 'Primary operating zone')}
+                      <div className="relative">
+                        <MapPin
+                          className="absolute left-3.5 top-1/2 -translate-y-1/2 text-slate-400 pointer-events-none"
+                          size={16}
+                        />
+                        <select
+                          id="reg-zone"
+                          {...registerForm('zone')}
+                          className={`${inputBaseClass(regErrors.zone)} pr-10 appearance-none cursor-pointer`}
+                        >
+                          <option value="">Select operating zone</option>
+                          {zones.map((z) => (
+                            <option key={z.id} value={z.name}>
+                              {z.name}
+                            </option>
+                          ))}
+                        </select>
+                        <ChevronDown
+                          className="absolute right-3.5 top-1/2 -translate-y-1/2 text-slate-400 pointer-events-none"
+                          size={16}
+                        />
+                      </div>
+                      <FormError message={regErrors.zone?.message} />
+                    </div>
+
+                    {role === 'RESTAURANT' && (
+                      <>
+                        <div>
+                          {renderFieldLabel('reg-restaurant', 'Restaurant trade name')}
+                          <div className="relative">
+                            <Store
+                              className="absolute left-3.5 top-1/2 -translate-y-1/2 text-slate-400 pointer-events-none"
+                              size={16}
+                            />
+                            <input
+                              id="reg-restaurant"
+                              placeholder="e.g. Mama's Kitchen"
+                              {...registerForm('restaurantName')}
+                              className={inputBaseClass(regErrors.restaurantName)}
+                            />
+                          </div>
+                          <FormError message={regErrors.restaurantName?.message} />
+                        </div>
+
+                        <div>
+                          {renderFieldLabel('reg-address', 'Street address & landmark')}
+                          <div className="relative">
+                            <Building
+                              className="absolute left-3.5 top-1/2 -translate-y-1/2 text-slate-400 pointer-events-none"
+                              size={16}
+                            />
+                            <input
+                              id="reg-address"
+                              placeholder="e.g. Commercial Ave, near Total Station"
+                              {...registerForm('address')}
+                              className={inputBaseClass(regErrors.address)}
+                            />
+                          </div>
+                          <FormError message={regErrors.address?.message} />
+                        </div>
+                      </>
+                    )}
+
                     {role === 'RIDER' && (
-                      <FileInput name="drivingLicense" label="Valid Driving License" />
+                      <div>
+                        {renderFieldLabel('reg-vehicle', 'Delivery vehicle')}
+                        <div className="relative">
+                          <Bike
+                            className="absolute left-3.5 top-1/2 -translate-y-1/2 text-slate-400 pointer-events-none"
+                            size={16}
+                          />
+                          <select
+                            id="reg-vehicle"
+                            {...registerForm('vehicleType')}
+                            className={`${inputBaseClass(regErrors.vehicleType)} pr-10 appearance-none cursor-pointer`}
+                          >
+                            <option value="BIKE">Motorbike (Express Fleet)</option>
+                            <option value="CAR">Car / Van (High Capacity)</option>
+                          </select>
+                          <ChevronDown
+                            className="absolute right-3.5 top-1/2 -translate-y-1/2 text-slate-400 pointer-events-none"
+                            size={16}
+                          />
+                        </div>
+                        <p className="text-[11px] text-slate-500 mt-1.5">
+                          Select the primary vehicle you will use for deliveries.
+                        </p>
+                      </div>
                     )}
                   </div>
+                )}
+
+                {/* STEP 3: PAYOUTS & DOCUMENTS */}
+                {registerStep === 3 && (
+                  <div className="space-y-4">
+                    <div className="p-4 bg-slate-50 rounded-xl border border-slate-200 space-y-3">
+                      <div className="flex items-center gap-2 text-xs font-bold text-slate-800">
+                        <Wallet size={15} className="text-indigo-600" />
+                        <span>Mobile Money Payout Account</span>
+                      </div>
+
+                      <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
+                        <div>
+                          {renderFieldLabel('reg-momo-provider', 'Provider')}
+                          <div className="relative">
+                            <select
+                              id="reg-momo-provider"
+                              {...registerForm('momoProvider')}
+                              className="w-full bg-white border border-slate-200 rounded-xl py-2.5 px-3 pr-8 text-sm font-medium text-slate-900 outline-none focus:border-indigo-600 focus:ring-2 focus:ring-indigo-600/15 appearance-none cursor-pointer min-h-[44px]"
+                            >
+                              <option value="MTN">MTN MoMo</option>
+                              <option value="ORANGE">Orange Money</option>
+                            </select>
+                            <ChevronDown
+                              className="absolute right-3 top-1/2 -translate-y-1/2 text-slate-400 pointer-events-none"
+                              size={15}
+                            />
+                          </div>
+                        </div>
+
+                        <div>
+                          {renderFieldLabel('reg-momo-number', 'MoMo number')}
+                          <input
+                            id="reg-momo-number"
+                            type="tel"
+                            placeholder="670 000 000"
+                            {...registerForm('momoNumber')}
+                            className={`w-full bg-white border rounded-xl py-2.5 px-3 text-sm font-medium text-slate-900 placeholder:text-slate-400 outline-none min-h-[44px] ${
+                              regErrors.momoNumber
+                                ? 'border-rose-400 focus:border-rose-500'
+                                : 'border-slate-200 focus:border-indigo-600 focus:ring-2 focus:ring-indigo-600/15'
+                            }`}
+                          />
+                        </div>
+                      </div>
+                      <FormError message={regErrors.momoNumber?.message} />
+
+                      <div>
+                        {renderFieldLabel('reg-momo-name', 'Registered account holder name')}
+                        <input
+                          id="reg-momo-name"
+                          placeholder="Name shown on Mobile Money"
+                          {...registerForm('momoAccountName')}
+                          className={`w-full bg-white border rounded-xl py-2.5 px-3 text-sm font-medium text-slate-900 placeholder:text-slate-400 outline-none min-h-[44px] ${
+                            regErrors.momoAccountName
+                              ? 'border-rose-400 focus:border-rose-500'
+                              : 'border-slate-200 focus:border-indigo-600 focus:ring-2 focus:ring-indigo-600/15'
+                          }`}
+                        />
+                        <FormError message={regErrors.momoAccountName?.message} />
+                      </div>
+                    </div>
+
+                    <div className="space-y-2.5">
+                      <p className="text-xs font-bold text-slate-800">Verification documents</p>
+                      {renderFileDropzone('idCardFront', 'National ID Card (Front)')}
+                      {renderFileDropzone('idCardBack', 'National ID Card (Back)')}
+                      {role === 'RIDER' &&
+                        renderFileDropzone('drivingLicense', 'Valid Driving License')}
+                    </div>
+                  </div>
+                )}
+
+                {/* WIZARD NAVIGATION */}
+                <div className="flex items-center gap-3 pt-2">
+                  {registerStep > 1 && (
+                    <button
+                      type="button"
+                      onClick={() => setRegisterStep((prev) => prev - 1)}
+                      className="px-4 py-3 rounded-xl border border-slate-200 bg-white text-slate-700 font-semibold text-sm hover:bg-slate-50 transition-colors flex items-center justify-center gap-1.5 min-h-[46px] cursor-pointer"
+                    >
+                      <ArrowLeft size={16} />
+                      <span>Back</span>
+                    </button>
+                  )}
+
+                  {registerStep < 3 ? (
+                    <button
+                      type="button"
+                      onClick={handleNextStep}
+                      className="flex-1 bg-slate-900 text-white py-3 px-4 rounded-xl font-semibold text-sm hover:bg-indigo-700 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-indigo-600 focus-visible:ring-offset-2 active:scale-[0.99] transition-all flex items-center justify-center gap-2 min-h-[46px] cursor-pointer"
+                    >
+                      <span>Continue</span>
+                      <ArrowRight size={16} />
+                    </button>
+                  ) : (
+                    <button
+                      type="submit"
+                      disabled={loading}
+                      className="flex-1 bg-indigo-700 text-white py-3 px-4 rounded-xl font-semibold text-sm hover:bg-indigo-800 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-indigo-600 focus-visible:ring-offset-2 active:scale-[0.99] transition-all flex items-center justify-center gap-2 disabled:opacity-60 min-h-[46px] cursor-pointer"
+                    >
+                      {loading ? (
+                        <>
+                          <Loader2 className="animate-spin" size={17} />
+                          <span>Submitting...</span>
+                        </>
+                      ) : (
+                        <>
+                          <span>Submit application</span>
+                          <CheckCircle2 size={16} />
+                        </>
+                      )}
+                    </button>
+                  )}
                 </div>
-              )}
-
-              {/* WIZARD NAVIGATION BUTTONS */}
-              <div className="flex gap-3 pt-2">
-                {registerStep > 1 && (
-                  <button 
-                    type="button" 
-                    onClick={() => setRegisterStep(prev => prev - 1)} 
-                    className="w-16 bg-slate-100 text-slate-600 py-4 rounded-2xl flex items-center justify-center hover:bg-slate-200 transition-colors cursor-pointer"
-                  >
-                    <ChevronLeft size={20} />
-                  </button>
-                )}
-
-                {registerStep < 3 ? (
-                  <button 
-                    type="button" 
-                    onClick={handleNextStep} 
-                    className="flex-1 bg-slate-900 text-white py-5 rounded-2xl font-black text-xs uppercase tracking-[0.2em] shadow-xl hover:bg-indigo-600 active:scale-95 transition-all flex items-center justify-center gap-3 cursor-pointer"
-                  >
-                    Continue <ChevronRight size={16} strokeWidth={3} />
-                  </button>
-                ) : (
-                  <button 
-                    type="submit" 
-                    disabled={loading} 
-                    className="flex-1 bg-emerald-600 text-white py-5 rounded-2xl font-black text-xs uppercase tracking-[0.2em] shadow-xl hover:bg-emerald-500 active:scale-95 transition-all flex items-center justify-center gap-3 cursor-pointer disabled:opacity-60"
-                  >
-                    {loading ? <Loader2 className="animate-spin" size={18} /> : <>Submit Application <ChevronRight size={16} strokeWidth={3} /></>}
-                  </button>
-                )}
-              </div>
-
-            </form>
-          )}
-
-          <div className="text-center pt-2">
-            <p className="text-xs font-bold text-slate-400">
-              {isRegister ? "Already registered?" : "New delivery partner?"}
-              <button 
-                type="button" 
-                onClick={toggleAuthMode} 
-                className="ml-2 text-indigo-600 font-black uppercase tracking-wide hover:underline cursor-pointer"
-              >
-                {isRegister ? "Login to Portal" : "Apply as Partner"}
-              </button>
-            </p>
-          </div>
-
-          {/* Quick Demo Access Buttons */}
-          {!isRegister && (
-            <div className="pt-4 border-t border-slate-100">
-              <p className="text-[10px] font-black uppercase tracking-widest text-slate-400 text-center mb-2.5">
-                Quick Demo Access (RBAC Preview)
-              </p>
-              <div className="grid grid-cols-3 gap-2">
-                <button
-                  type="button"
-                  onClick={() => {
-                    toast.success('Logged in as Platform Superadmin', 'Demo Mode');
-                    onLogin({ id: 'demo-admin-1', full_name: 'Super Administrator', role: 'admin' }, 'demo-admin-token');
-                  }}
-                  className="py-2.5 px-2 bg-indigo-50 hover:bg-indigo-100 text-indigo-700 text-[10px] font-black uppercase tracking-wider rounded-xl transition-all border border-indigo-200/60 shadow-sm active:scale-95 text-center cursor-pointer"
-                >
-                  👑 Admin
-                </button>
-                <button
-                  type="button"
-                  onClick={() => {
-                    toast.success('Logged in as Restaurant Vendor', 'Demo Mode');
-                    onLogin({ id: 'demo-vendor-1', full_name: 'Chez Wou Restaurant', role: 'vendor' }, 'demo-vendor-token');
-                  }}
-                  className="py-2.5 px-2 bg-amber-50 hover:bg-amber-100 text-amber-800 text-[10px] font-black uppercase tracking-wider rounded-xl transition-all border border-amber-200/60 shadow-sm active:scale-95 text-center cursor-pointer"
-                >
-                  🍳 Vendor
-                </button>
-                <button
-                  type="button"
-                  onClick={() => {
-                    toast.success('Logged in as Fleet Rider', 'Demo Mode');
-                    onLogin({ id: 'demo-rider-1', full_name: 'Samuel Eto’o', role: 'rider' }, 'demo-rider-token');
-                  }}
-                  className="py-2.5 px-2 bg-emerald-50 hover:bg-emerald-100 text-emerald-800 text-[10px] font-black uppercase tracking-wider rounded-xl transition-all border border-emerald-200/60 shadow-sm active:scale-95 text-center cursor-pointer"
-                >
-                  🏍️ Rider
-                </button>
-              </div>
+              </form>
             </div>
           )}
+
+          {/* Bottom Mode Switch Link */}
+          <p className="text-center text-xs text-slate-500 mt-6">
+            {isRegister ? 'Already have a partner account?' : 'Want to join as a vendor or rider?'}{' '}
+            <button
+              type="button"
+              onClick={() => switchMode(!isRegister)}
+              className="text-indigo-700 font-semibold hover:underline cursor-pointer"
+            >
+              {isRegister ? 'Sign in' : 'Apply now'}
+            </button>
+          </p>
+        </div>
+
+        {/* Quiet Footer */}
+        <div className="w-full max-w-md mx-auto pt-4 border-t border-slate-100 flex items-center justify-between text-xs text-slate-400">
+          <span>Zamdey Operations</span>
+          <span>Admin · Vendor · Rider</span>
         </div>
       </div>
 
-      {/* 👉 RIGHT SIDE: HERO IMAGE */}
-      <div className="hidden lg:block w-1/2 h-screen relative sticky top-0">
-        <div className="absolute inset-0 bg-slate-900/40 z-10" />
-        <img 
-          src="https://images.unsplash.com/photo-1555396273-367ea4eb4db5?q=80&w=1974&auto=format&fit=crop" 
-          alt="Logistics Background" 
-          className="w-full h-full object-cover"
-        />
-        <div className="absolute bottom-20 left-20 z-20 text-white">
-          <h2 className="text-5xl font-black italic tracking-tighter uppercase mb-4 drop-shadow-xl">Global <br/> Standards.</h2>
-          <div className="flex items-center gap-3">
-             <div className="h-1 w-12 bg-emerald-400 rounded-full" />
-             <p className="text-sm font-bold uppercase tracking-[0.3em] drop-shadow-md">Zamdey Enterprise Operations</p>
+      {/* RIGHT PANEL: 50vw x 100vh Full-Bleed Image on md+, compact top banner on mobile */}
+      <div className="relative w-full h-52 sm:h-64 md:w-[50vw] md:h-screen md:sticky md:top-0 shrink-0 overflow-hidden bg-slate-900 order-1 md:order-2">
+        {!heroImgFailed ? (
+          <img
+            src={portalHeroImg}
+            alt="Zamdey restaurant dispatch counter with fresh delivery orders ready for courier pickup"
+            referrerPolicy="no-referrer"
+            onError={() => setHeroImgFailed(true)}
+            className="w-full h-full object-cover"
+          />
+        ) : (
+          <div className="w-full h-full bg-gradient-to-br from-slate-900 via-indigo-950 to-slate-900 flex items-center justify-center p-12">
+            <Store size={64} className="text-indigo-400/40" />
           </div>
+        )}
+        <div className="absolute inset-0 bg-gradient-to-t from-slate-950/85 via-slate-950/25 to-slate-950/15 pointer-events-none" />
+        <div className="absolute bottom-5 left-5 right-5 md:bottom-12 md:left-12 md:right-12 z-10 text-white max-w-lg">
+          <p className="text-[11px] md:text-xs font-semibold tracking-wide text-slate-300 mb-1 md:mb-2">
+            Zamdey Delivery Network
+          </p>
+          <h3 className="text-lg sm:text-xl md:text-3xl font-bold tracking-tight text-white leading-tight [text-wrap:balance]">
+            Coordinating kitchens, couriers, and citywide dispatch in real time.
+          </h3>
         </div>
       </div>
     </div>
