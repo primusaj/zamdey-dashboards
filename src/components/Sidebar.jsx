@@ -73,23 +73,19 @@ export default function Sidebar({ activeView, setActiveView, mobileOpen, onClose
           <NavItem label="Approvals" icon="🛡️" active={activeView === 'Approvals'} onClick={() => handleNavClick('Approvals')} />
           
           <SectionLabel label="Operations" />
-          <NavItem label="Rider Broadcast" icon="🛰️" active={activeView === 'Operations'} onClick={() => handleNavClick('Operations')} />
-          <NavItem label="Re-Assignment" icon="🔄" active={activeView === 'Reassignment'} onClick={() => handleNavClick('Reassignment')} />
+          <NavItem label="Live Dispatch" icon="🛰️" active={activeView === 'Operations'} onClick={() => handleNavClick('Operations')} />
           <NavItem label="Expansion Zones" icon="🌍" active={activeView === 'Zones'} onClick={() => handleNavClick('Zones')} />
           
-          <SectionLabel label="Financial Engine" />
-          <NavItem label="Pay Vendors" icon="💰" active={activeView === 'Finances'} onClick={() => handleNavClick('Finances')} />
-          <NavItem label="Pay Riders" icon="💸" active={activeView === 'Payroll'} onClick={() => handleNavClick('Payroll')} />
+          <SectionLabel label="Finance & Payouts" />
+          <NavItem label="Payouts & Ledger" icon="💰" active={activeView === 'Finances'} onClick={() => handleNavClick('Finances')} />
           
           <SectionLabel label="Marketplace" />
           <NavItem label="Restaurants" icon="🏪" active={activeView === 'Restaurants'} onClick={() => handleNavClick('Restaurants')} />
           <NavItem label="Riders" icon="🏍️" active={activeView === 'Riders'} onClick={() => handleNavClick('Riders')} />
           <NavItem label="Customers" icon="👥" active={activeView === 'Customers'} onClick={() => handleNavClick('Customers')} />
 
-          <SectionLabel label="Marketing & App" />
+          <SectionLabel label="Marketing & Support" />
           <NavItem label="Promotions & CMS" icon="🖼️" active={activeView === 'Content'} onClick={() => handleNavClick('Content')} />
-
-          <SectionLabel label="Intel & Support" />
           <NavItem label="Complaints" icon="⚖️" active={activeView === 'Complaints'} onClick={() => handleNavClick('Complaints')} />
           
           <SectionLabel label="System Configuration" />

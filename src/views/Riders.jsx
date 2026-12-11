@@ -9,7 +9,7 @@ import { zodResolver } from '@hookform/resolvers/zod';
 import { useToast } from '../context/ToastContext';
 import { riderFormSchema, riderContractSchema } from '../schemas';
 import { FormError, FormLabel } from '../components/FormField';
-import { SingleRiderPayoutModal } from './Payroll';
+import SingleRiderPayoutModal from '../components/SingleRiderPayoutModal';
 
 import { API_URL, DEFAULT_ZONES } from '../config';
 
@@ -207,11 +207,17 @@ export default function Riders({ locations = [] }) {
 
   const filteredRiders = riders.filter(r => {
     const matchesSearch = r.name?.toLowerCase().includes(searchTerm.toLowerCase()) || r.phone?.includes(searchTerm);
-    const matchesStatus = filterStatus === 'ALL' ? true : r.account_status === filterStatus;
+    const matchesStatus =
+      filterStatus === 'ALL'
+        ? true
+        : filterStatus === 'DUE'
+          ? (Number(r.wallet_balance) || 0) > 0
+          : r.account_status === filterStatus;
     return matchesSearch && matchesStatus;
   });
   
   const totalFleetBalance = riders.reduce((acc, r) => acc + (Number(r.wallet_balance) || 0), 0);
+  const duePayoutCount = riders.filter(r => (Number(r.wallet_balance) || 0) > 0).length;
   const activeCount = riders.filter(r => r.account_status === 'ACTIVE').length;
 
   if (loading) return (
@@ -275,16 +281,22 @@ export default function Riders({ locations = [] }) {
           />
         </div>
         <div className="flex bg-white p-1 rounded-xl border border-slate-100 shadow-sm overflow-x-auto max-w-full">
-          {['ALL', 'ACTIVE', 'PENDING', 'SUSPENDED'].map(status => (
+          {[
+            { key: 'ALL', label: 'ALL' },
+            { key: 'DUE', label: `DUE PAYOUTS (${duePayoutCount})` },
+            { key: 'ACTIVE', label: 'ACTIVE' },
+            { key: 'PENDING', label: 'PENDING' },
+            { key: 'SUSPENDED', label: 'SUSPENDED' },
+          ].map(tab => (
             <button 
-              key={status} 
+              key={tab.key} 
               type="button"
-              onClick={() => setFilterStatus(status)} 
+              onClick={() => setFilterStatus(tab.key)} 
               className={`px-3.5 sm:px-4 py-2 rounded-lg text-[10px] font-black uppercase transition-all whitespace-nowrap min-h-[40px] cursor-pointer ${
-                filterStatus === status ? 'bg-slate-900 text-white shadow-md' : 'text-slate-400 hover:bg-slate-50'
+                filterStatus === tab.key ? 'bg-slate-900 text-white shadow-md' : 'text-slate-400 hover:bg-slate-50'
               }`}
             >
-              {status}
+              {tab.label}
             </button>
           ))}
         </div>
@@ -365,6 +377,17 @@ export default function Riders({ locations = [] }) {
                     Activate
                   </button>
                 )}
+                {(Number(rider.wallet_balance) || 0) > 0 && (
+                  <button 
+                    type="button"
+                    disabled={processingBatch}
+                    onClick={() => handlePayout(rider)} 
+                    className="p-2 bg-emerald-50 text-emerald-600 rounded-lg hover:bg-emerald-600 hover:text-white transition-colors cursor-pointer disabled:opacity-50 disabled:cursor-not-allowed" 
+                    title="Disburse Payout"
+                  >
+                    <Banknote size={16} />
+                  </button>
+                )}
                 {rider.account_status === 'ACTIVE' && (
                   <>
                     {rider.is_busy && (
@@ -375,17 +398,6 @@ export default function Riders({ locations = [] }) {
                         title="Emergency Unlock"
                       >
                         <AlertOctagon size={16} />
-                      </button>
-                    )}
-                    {rider.wallet_balance > 0 && (
-                      <button 
-                        type="button"
-                        disabled={processingBatch}
-                        onClick={() => handlePayout(rider)} 
-                        className="p-2 bg-emerald-50 text-emerald-600 rounded-lg hover:bg-emerald-600 hover:text-white transition-colors cursor-pointer disabled:opacity-50 disabled:cursor-not-allowed" 
-                        title="Disburse Payout"
-                      >
-                        <Banknote size={16} />
                       </button>
                     )}
                     <button 

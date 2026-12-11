@@ -21,10 +21,8 @@ import Riders from './views/Riders';
 import Restaurants from './views/Restaurants';
 import Customers from './views/Customers';
 import Complaints from './views/Complaints';
-import Reassignment from './views/Reassignment';
 import Approvals from './views/Approvals'; 
 import AdminSettings from "./views/AdminSettingsScreen";
-import Payroll from './views/Payroll'; 
 
 // 🚀 NEW: CONTENT MANAGER IMPORT
 import ContentManager from './views/Content';
@@ -86,7 +84,10 @@ export default function App() {
 
   // 📄 VIEW STATE
   const [activeView, setActiveView] = useState(() => {
-      return localStorage.getItem('zamdey_last_view') || 'Dashboard';
+      const saved = localStorage.getItem('zamdey_last_view');
+      if (saved === 'Reassignment') return 'Operations';
+      if (saved === 'Payroll') return 'Finances';
+      return saved || 'Dashboard';
   });
   const [mobileMenuOpen, setMobileMenuOpen] = useState(false);
 
@@ -279,17 +280,15 @@ export default function App() {
         case 'Riders':       return <Riders locations={locations} />; 
         case 'Restaurants':  return <Restaurants locations={locations} restaurants={restaurantsList} />;
         case 'Finances':     return <Finances restaurants={restaurantsList} />;
-        case 'Payroll':      return <Payroll />; 
         case 'Customers':    return <Customers />;
         case 'Complaints':   return <Complaints />;
-        case 'Reassignment': return <Reassignment />;
         case 'Settings':     return (
                                <AdminSettings
                                  platformSettings={platformSettings}
                                  onSettingsUpdated={setPlatformSettings}
                                />
                              );
-        case 'Content':      return <ContentManager />; // 🚀 NEW: WIRED UP THE CONTENT MANAGER!
+        case 'Content':      return <ContentManager />;
         default:             return <Analytics restaurants={restaurantsList} locations={locations} />;
       }
     }

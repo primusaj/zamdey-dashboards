@@ -13,6 +13,7 @@ import {
   Send,
   XCircle,
   Loader2,
+  Phone,
 } from 'lucide-react';
 import { io } from 'socket.io-client';
 import { useToast } from '../context/ToastContext';
@@ -396,6 +397,11 @@ export default function Operations({ locations = [] }) {
 
                 <div>
                   <h3 className="font-black text-slate-800 text-sm uppercase">Agent: {riderName}</h3>
+                  {order.rider?.user?.phone && (
+                    <p className="text-[11px] text-slate-500 font-semibold flex items-center gap-1 mt-0.5">
+                      <Phone size={11} className="shrink-0" /> {order.rider.user.phone}
+                    </p>
+                  )}
                   <p className="text-xs text-slate-500 font-bold mt-1">
                     {order.restaurant?.restaurant_name} → {order.delivery_address}
                   </p>
