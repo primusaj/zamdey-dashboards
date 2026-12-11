@@ -279,7 +279,7 @@ export default function App() {
         case 'Settings':     return (
                                <AdminSettings
                                  platformSettings={platformSettings}
-                                 onSettingsUpdated={(updated) => setPlatformSettings(updated)}
+                                 onSettingsUpdated={setPlatformSettings}
                                />
                              );
         case 'Content':      return <ContentManager />; // 🚀 NEW: WIRED UP THE CONTENT MANAGER!

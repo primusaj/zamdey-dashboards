@@ -1,4 +1,4 @@
-import React, { createContext, useContext, useState, useCallback } from 'react';
+import React, { createContext, useContext, useState, useCallback, useMemo } from 'react';
 import { motion, AnimatePresence } from 'framer-motion';
 import { CheckCircle2, AlertCircle, AlertTriangle, Info, X } from 'lucide-react';
 
@@ -23,13 +23,13 @@ export const ToastProvider = ({ children }) => {
     return id;
   }, [removeToast]);
 
-  const toast = {
+  const toast = useMemo(() => ({
     success: (message, title = 'Success') => addToast({ type: 'success', title, message }),
     error: (message, title = 'Attention Required') => addToast({ type: 'error', title, message }),
     warning: (message, title = 'Warning') => addToast({ type: 'warning', title, message }),
     info: (message, title = 'Notice') => addToast({ type: 'info', title, message }),
     dismiss: removeToast,
-  };
+  }), [addToast, removeToast]);
 
   const getToastStyles = (type) => {
     switch (type) {
