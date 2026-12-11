@@ -135,6 +135,10 @@ export default function Restaurants({ locations = [] }) {
 
   // 🗑️ DELETE
   const handleDelete = async (id, name) => {
+    if (!id) {
+      toast.error(`Missing vendor ID for "${name}". Refresh the page and retry.`, 'Delete Failed');
+      return;
+    }
     const prevRestaurants = [...restaurants];
     setRestaurants(prev => prev.filter(r => r.id !== id));
 
@@ -147,7 +151,12 @@ export default function Restaurants({ locations = [] }) {
       const data = await res.json().catch(() => ({}));
       if (!res.ok) {
         setRestaurants(prevRestaurants);
-        toast.error(data.message || `Could not delete "${name}".`, "Delete Failed");
+        const serverMsg = data.message || data.error;
+        const hint =
+          res.status === 500 || serverMsg === 'Delete failed'
+            ? `Backend rejected deletion for "${name}" (this vendor likely has linked menu items, orders, or transactions). Deploy the backend deleteRestaurant fix or use Suspend instead.`
+            : serverMsg || `Could not delete "${name}".`;
+        toast.error(hint, "Delete Failed");
         return;
       }
       toast.success(`"${name}" deleted from platform database.`, "Restaurant Removed");
@@ -344,9 +353,12 @@ export default function Restaurants({ locations = [] }) {
           isOpen={isOnboardModalOpen}
           zones={locations}
           onClose={() => setIsOnboardModalOpen(false)}
-          onSuccess={(newPartner) => {
-            setRestaurants(prev => [newPartner, ...prev]);
+          onSuccess={async (newPartner) => {
+            if (newPartner?.id) {
+              setRestaurants(prev => [newPartner, ...prev]);
+            }
             setIsOnboardModalOpen(false);
+            await fetchRestaurants();
           }}
         />
       )}
@@ -399,6 +411,9 @@ function OnboardPartnerModal({ isOpen, zones = [], onClose, onSuccess }) {
     resolver: zodResolver(restaurantPartnerSchema),
     defaultValues: {
       name: '',
+      owner_name: '',
+      email: '',
+      password: '',
       phone: '',
       address: '',
       zone_id: zones[0]?.id || '',
@@ -410,10 +425,20 @@ function OnboardPartnerModal({ isOpen, zones = [], onClose, onSuccess }) {
   const onSubmit = async (values) => {
     try {
       const token = localStorage.getItem('token');
+      const payload = {
+        restaurant_name: values.name,
+        full_name: values.owner_name || values.name,
+        email: values.email,
+        password: values.password,
+        phone: values.phone,
+        address: values.address,
+        zone_id: values.zone_id,
+        commission_rate: values.commission_rate,
+      };
       const res = await fetch(`${API_URL}/admin/restaurants`, {
         method: 'POST',
         headers: { 'Content-Type': 'application/json', 'Authorization': `Bearer ${token}` },
-        body: JSON.stringify(values),
+        body: JSON.stringify(payload),
       });
 
       const data = await res.json().catch(() => ({}));
@@ -423,22 +448,25 @@ function OnboardPartnerModal({ isOpen, zones = [], onClose, onSuccess }) {
             (res.status === 404
               ? 'Direct restaurant creation is not enabled on the server. Partners must apply via the signup portal and be approved in Approvals.'
               : 'Failed to register partner storefront.'),
-          'Onboarding Unavailable'
+          'Onboarding Error'
         );
         return;
       }
 
-      const partner = data.restaurant || data || {
-        id: data.id,
-        name: values.name,
-        restaurant_name: values.name,
-        phone: values.phone,
-        address: values.address,
-        commission_rate: values.commission_rate,
-        is_open: true,
-        account_status: 'ACTIVE',
-        total_revenue: 0,
-      };
+      const raw = data.restaurant || data;
+      const partner = raw?.id
+        ? {
+            id: raw.id,
+            name: raw.restaurant_name || values.name,
+            restaurant_name: raw.restaurant_name || values.name,
+            phone: raw.phone || values.phone,
+            address: raw.address || values.address,
+            commission_rate: Number(raw.food_commission_rate ?? values.commission_rate),
+            is_open: raw.is_open ?? true,
+            account_status: raw.account_status || 'ACTIVE',
+            total_revenue: 0,
+          }
+        : null;
 
       toast.success(`Partner "${values.name}" successfully onboarded!`, 'Partner Created');
       onSuccess(partner);
@@ -467,18 +495,64 @@ function OnboardPartnerModal({ isOpen, zones = [], onClose, onSuccess }) {
         </div>
 
         <form onSubmit={handleSubmit(onSubmit)} className="space-y-4">
-          <div>
-            <FormLabel required htmlFor="name">Business / Brand Name</FormLabel>
-            <input 
-              id="name"
-              type="text"
-              placeholder="e.g. Saveurs du Terroir"
-              className={`w-full px-4 py-3 rounded-xl border text-sm font-bold text-slate-900 outline-none ${
-                errors.name ? 'border-rose-400 bg-rose-50/20' : 'border-slate-200 focus:border-indigo-600'
-              }`}
-              {...register('name')}
-            />
-            <FormError message={errors.name?.message} />
+          <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
+            <div>
+              <FormLabel required htmlFor="name">Business / Brand Name</FormLabel>
+              <input 
+                id="name"
+                type="text"
+                placeholder="e.g. Saveurs du Terroir"
+                className={`w-full px-4 py-3 rounded-xl border text-sm font-bold text-slate-900 outline-none ${
+                  errors.name ? 'border-rose-400 bg-rose-50/20' : 'border-slate-200 focus:border-indigo-600'
+                }`}
+                {...register('name')}
+              />
+              <FormError message={errors.name?.message} />
+            </div>
+
+            <div>
+              <FormLabel htmlFor="owner_name">Owner Full Name</FormLabel>
+              <input 
+                id="owner_name"
+                type="text"
+                placeholder="Optional"
+                className={`w-full px-4 py-3 rounded-xl border text-sm font-bold text-slate-900 outline-none ${
+                  errors.owner_name ? 'border-rose-400 bg-rose-50/20' : 'border-slate-200 focus:border-indigo-600'
+                }`}
+                {...register('owner_name')}
+              />
+              <FormError message={errors.owner_name?.message} />
+            </div>
+          </div>
+
+          <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
+            <div>
+              <FormLabel required htmlFor="vendor_email">Login Email</FormLabel>
+              <input 
+                id="vendor_email"
+                type="email"
+                placeholder="vendor@zamdey.com"
+                className={`w-full px-4 py-3 rounded-xl border text-sm font-bold text-slate-900 outline-none ${
+                  errors.email ? 'border-rose-400 bg-rose-50/20' : 'border-slate-200 focus:border-indigo-600'
+                }`}
+                {...register('email')}
+              />
+              <FormError message={errors.email?.message} />
+            </div>
+
+            <div>
+              <FormLabel required htmlFor="vendor_password">Temporary Password</FormLabel>
+              <input 
+                id="vendor_password"
+                type="password"
+                placeholder="Min 6 chars"
+                className={`w-full px-4 py-3 rounded-xl border text-sm font-bold text-slate-900 outline-none ${
+                  errors.password ? 'border-rose-400 bg-rose-50/20' : 'border-slate-200 focus:border-indigo-600'
+                }`}
+                {...register('password')}
+              />
+              <FormError message={errors.password?.message} />
+            </div>
           </div>
 
           <div>

@@ -225,6 +225,14 @@ export const riderFormSchema = z.object({
     .string()
     .trim()
     .min(2, 'Rider name must be at least 2 characters'),
+  email: z
+    .string()
+    .trim()
+    .min(1, 'Email address is required')
+    .email('Please provide a valid email address'),
+  password: z
+    .string()
+    .min(6, 'Temporary password must be at least 6 characters'),
   phone: z
     .string()
     .trim()
@@ -324,6 +332,16 @@ export const commissionRateSchema = z.object({
     .max(100, 'Commission rate cannot exceed 100%'),
 });
 
+// 🏍️ Rider Contract & Zone Update Schema
+export const riderContractSchema = z.object({
+  commission_rate: z
+    .coerce
+    .number({ invalid_type_error: 'Commission rate must be a valid percentage' })
+    .min(0, 'Commission cannot be negative')
+    .max(100, 'Commission rate cannot exceed 100%'),
+  zone: z.string().trim().min(1, 'Please select an operating zone'),
+});
+
 // 🏪 Admin Restaurant Partner Schema (Add/Edit)
 export const restaurantPartnerSchema = z.object({
   name: z
@@ -331,6 +349,20 @@ export const restaurantPartnerSchema = z.object({
     .trim()
     .min(2, 'Restaurant name must be at least 2 characters')
     .max(80, 'Name must not exceed 80 characters'),
+  owner_name: z
+    .string()
+    .trim()
+    .max(80, 'Owner name must not exceed 80 characters')
+    .optional()
+    .or(z.literal('')),
+  email: z
+    .string()
+    .trim()
+    .min(1, 'Login email is required')
+    .email('Please provide a valid email address'),
+  password: z
+    .string()
+    .min(6, 'Temporary password must be at least 6 characters'),
   phone: z
     .string()
     .trim()

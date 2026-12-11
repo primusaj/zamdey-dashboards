@@ -44,7 +44,13 @@ const ImageLightbox = ({ url, onClose }) => {
 const ApplicantCard = ({ app, type, zones, onApprove, onReject, processingId, openLightbox }) => {
   // Local state for the inline controls
   const [rate, setRate] = useState(type === 'RIDER' ? 20 : 15);
-  const [selectedZone, setSelectedZone] = useState("");
+  const initialZoneMatch = (zones || []).find(
+    (z) =>
+      String(z.id) === String(app.zone_id || app.current_zone || app.zone || '') ||
+      String(z.name || '').trim().toLowerCase() ===
+        String(app.current_zone || app.zone || '').trim().toLowerCase()
+  );
+  const [selectedZone, setSelectedZone] = useState(initialZoneMatch?.id || app.zone_id || '');
   const isProcessing = processingId === app.id;
 
   const isPdf = (url) => url && url.toLowerCase().endsWith('.pdf');
@@ -153,20 +159,20 @@ const ApplicantCard = ({ app, type, zones, onApprove, onReject, processingId, op
              />
            </div>
            
-           {/* Zone Selection (Restaurants Only) */}
-           {type === 'RESTAURANT' && (
-             <div className="flex-1">
-               <label className="text-[9px] font-black uppercase text-slate-400 tracking-widest block mb-1.5">Assign Zone</label>
-               <select 
-                 value={selectedZone} 
-                 onChange={(e) => setSelectedZone(e.target.value)}
-                 className="w-full bg-white border-2 border-slate-200 rounded-xl py-2 px-3 font-bold text-xs text-slate-700 outline-none focus:border-indigo-500 min-h-[44px]"
-               >
-                 <option value="" disabled>Select Zone</option>
-                 {zones.map(z => <option key={z.id} value={z.id}>{z.name}</option>)}
-               </select>
-             </div>
-           )}
+           {/* Zone Selection (Restaurants & Riders) */}
+           <div className="flex-1">
+             <label className="text-[9px] font-black uppercase text-slate-400 tracking-widest block mb-1.5">
+               {type === 'RIDER' ? 'Rider Zone' : 'Assign Zone'}
+             </label>
+             <select 
+               value={selectedZone} 
+               onChange={(e) => setSelectedZone(e.target.value)}
+               className="w-full bg-white border-2 border-slate-200 rounded-xl py-2 px-3 font-bold text-xs text-slate-700 outline-none focus:border-indigo-500 min-h-[44px]"
+             >
+               <option value="" disabled>Select Zone</option>
+               {zones.map(z => <option key={z.id} value={z.id}>{z.name}</option>)}
+             </select>
+           </div>
         </div>
 
         {/* Action Buttons */}
@@ -180,7 +186,7 @@ const ApplicantCard = ({ app, type, zones, onApprove, onReject, processingId, op
           </button>
           <button 
             onClick={() => onApprove(app.id, type, rate, selectedZone)}
-            disabled={isProcessing || (type === 'RESTAURANT' && !selectedZone)}
+            disabled={isProcessing || (zones.length > 0 && !selectedZone)}
             className="flex-1 py-3 rounded-xl bg-slate-900 text-white hover:bg-indigo-600 font-black text-[10px] uppercase tracking-widest shadow-lg hover:shadow-indigo-500/30 transition-all flex items-center justify-center gap-2 disabled:opacity-50 disabled:cursor-not-allowed min-h-[44px]"
           >
             {isProcessing ? <Loader2 size={14} className="animate-spin" /> : <CheckCircle size={14} />}
@@ -241,7 +247,16 @@ export default function Approvals() {
   const performAction = async (id, type, decision, rate = 0, zoneId = null) => {
     setProcessingId(id);
     const endpoint = decision === 'APPROVE' ? '/admin/approvals/approve' : '/admin/approvals/suspend';
-    const body = { profile_id: id, type, commission_rate: rate, zone_id: zoneId };
+    const matchedZone = zones.find(
+      (z) => String(z.id) === String(zoneId) || String(z.name || '') === String(zoneId || '')
+    );
+    const body = {
+      profile_id: id,
+      type,
+      commission_rate: rate,
+      zone_id: matchedZone?.id || zoneId,
+      current_zone: matchedZone?.name || undefined,
+    };
 
     try {
       const token = localStorage.getItem('token');

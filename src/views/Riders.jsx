@@ -7,7 +7,7 @@ import {
 import { useForm } from 'react-hook-form';
 import { zodResolver } from '@hookform/resolvers/zod';
 import { useToast } from '../context/ToastContext';
-import { riderFormSchema, commissionRateSchema } from '../schemas';
+import { riderFormSchema, riderContractSchema } from '../schemas';
 import { FormError, FormLabel } from '../components/FormField';
 import { SingleRiderPayoutModal } from './Payroll';
 
@@ -89,6 +89,10 @@ export default function Riders({ locations = [] }) {
   };
 
   const handleDelete = async (rider) => {
+    if (!rider?.id) {
+      toast.error('Missing rider ID. Please refresh and try again.', 'Delete Failed');
+      return;
+    }
     const prevRiders = [...riders];
     setRiders(prev => prev.filter(r => r.id !== rider.id));
     try {
@@ -97,11 +101,21 @@ export default function Riders({ locations = [] }) {
         method: 'DELETE', 
         headers: { 'Authorization': `Bearer ${token}` } 
       });
-      if (!res.ok) throw new Error('Failed to delete rider');
+      const data = await res.json().catch(() => ({}));
+      if (!res.ok) {
+        setRiders(prevRiders);
+        const serverMsg = data.message || data.error;
+        const hint =
+          res.status === 500 || serverMsg === 'Delete failed'
+            ? 'Backend rejected deletion (this rider likely has linked orders or transactions). Deploy the backend deleteRider fix or use Suspend instead.'
+            : serverMsg || 'Failed to delete rider.';
+        toast.error(hint, 'Delete Failed');
+        return;
+      }
       toast.success(`Rider ${rider.name} deleted from fleet roster.`, "Rider Removed");
     } catch {
       setRiders(prevRiders);
-      toast.error(`Could not remove ${rider.name}. Please retry.`, "Delete Failed");
+      toast.error(`Network error removing ${rider.name}. Please retry.`, "Delete Failed");
     }
   };
 
@@ -409,10 +423,11 @@ export default function Riders({ locations = [] }) {
         <RiderContractModal 
           isOpen={isContractModalOpen}
           rider={selectedRider}
+          zones={locations.length > 0 ? locations : DEFAULT_ZONES}
           modalType={contractModalType}
           onClose={() => setIsContractModalOpen(false)}
-          onSuccess={(newRate) => {
-            setRiders(prev => prev.map(r => r.id === selectedRider.id ? { ...r, commission_rate: newRate, account_status: 'ACTIVE' } : r));
+          onSuccess={({ commission_rate, zone }) => {
+            setRiders(prev => prev.map(r => r.id === selectedRider.id ? { ...r, commission_rate, zone: zone || r.zone, current_zone: zone || r.current_zone, account_status: 'ACTIVE' } : r));
             setIsContractModalOpen(false);
           }}
         />
@@ -424,9 +439,12 @@ export default function Riders({ locations = [] }) {
           isOpen={isAddRiderOpen}
           zones={locations.length > 0 ? locations : DEFAULT_ZONES}
           onClose={() => setIsAddRiderOpen(false)}
-          onSuccess={(newRider) => {
-            setRiders(prev => [newRider, ...prev]);
+          onSuccess={async (newRider) => {
+            if (newRider?.id) {
+              setRiders(prev => [newRider, ...prev]);
+            }
             setIsAddRiderOpen(false);
+            await fetchRiders();
           }}
         />
       )}
@@ -549,17 +567,25 @@ export default function Riders({ locations = [] }) {
   );
 }
 
-function RiderContractModal({ isOpen, rider, modalType, onClose, onSuccess }) {
+function RiderContractModal({ isOpen, rider, zones = [], modalType, onClose, onSuccess }) {
   const toast = useToast();
+  const availableZones = zones.length > 0 ? zones : DEFAULT_ZONES;
+  const matchedInitialZone = availableZones.find(
+    (z) =>
+      String(z.id) === String(rider?.current_zone || rider?.zone || '') ||
+      String(z.name || '').trim().toLowerCase() ===
+        String(rider?.current_zone || rider?.zone || '').trim().toLowerCase()
+  );
 
   const {
     register,
     handleSubmit,
     formState: { errors, isSubmitting },
   } = useForm({
-    resolver: zodResolver(commissionRateSchema),
+    resolver: zodResolver(riderContractSchema),
     defaultValues: {
       commission_rate: rider?.commission_rate ?? 20,
+      zone: matchedInitialZone?.name || (rider?.zone && rider.zone !== 'Unassigned' ? rider.zone : availableZones[0]?.name || ''),
     },
     mode: 'onTouched',
   });
@@ -568,31 +594,66 @@ function RiderContractModal({ isOpen, rider, modalType, onClose, onSuccess }) {
     try {
       const token = localStorage.getItem('token');
       const isApprove = modalType === 'APPROVE';
-      const url = isApprove
-        ? `${API_URL}/admin/approvals/approve`
-        : `${API_URL}/admin/riders/${rider.id}/commission`;
-      const method = isApprove ? 'POST' : 'PATCH';
-      const payload = isApprove
-        ? {
+      const selectedZoneObj = availableZones.find(
+        (z) => z.name === values.zone || String(z.id) === String(values.zone)
+      );
+
+      if (isApprove) {
+        const res = await fetch(`${API_URL}/admin/approvals/approve`, {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json', 'Authorization': `Bearer ${token}` },
+          body: JSON.stringify({
             profile_id: rider.id,
             type: 'RIDER',
             commission_rate: values.commission_rate,
-          }
-        : { rate: values.commission_rate };
+            zone_id: selectedZoneObj?.id,
+            current_zone: values.zone,
+          }),
+        });
+        if (!res.ok) {
+          const errData = await res.json().catch(() => ({}));
+          throw new Error(errData.message || 'Server rejected rider activation');
+        }
+        toast.success(`Rider ${rider.name} activated in ${values.zone} at ${values.commission_rate}%.`, 'Rider Activated');
+        onSuccess({ commission_rate: values.commission_rate, zone: values.zone });
+        return;
+      }
 
-      const res = await fetch(url, {
-        method,
+      const commRes = await fetch(`${API_URL}/admin/riders/${rider.id}/commission`, {
+        method: 'PATCH',
         headers: { 'Content-Type': 'application/json', 'Authorization': `Bearer ${token}` },
-        body: JSON.stringify(payload)
+        body: JSON.stringify({ rate: values.commission_rate }),
       });
 
-      if (!res.ok) {
-        const errData = await res.json().catch(() => ({}));
+      if (!commRes.ok) {
+        const errData = await commRes.json().catch(() => ({}));
         throw new Error(errData.message || 'Server rejected contract update');
       }
 
-      toast.success(`Commission rate for ${rider.name} saved at ${values.commission_rate}%.`, "Contract Updated");
-      onSuccess(values.commission_rate);
+      let savedZone = rider.zone;
+      const zoneChanged = values.zone && values.zone !== rider.zone;
+      if (zoneChanged) {
+        const zoneRes = await fetch(`${API_URL}/admin/riders/${rider.id}/zone`, {
+          method: 'PATCH',
+          headers: { 'Content-Type': 'application/json', 'Authorization': `Bearer ${token}` },
+          body: JSON.stringify({
+            current_zone: values.zone,
+            zone_id: selectedZoneObj?.id,
+          }),
+        });
+        if (zoneRes.ok) {
+          savedZone = values.zone;
+        } else {
+          const zErr = await zoneRes.json().catch(() => ({}));
+          toast.warning(
+            zErr.message || 'Commission saved, but the backend /admin/riders/:id/zone route is missing to save the zone change.',
+            'Zone Endpoint Needed'
+          );
+        }
+      }
+
+      toast.success(`Terms for ${rider.name} saved (${values.commission_rate}%, ${savedZone}).`, "Contract Updated");
+      onSuccess({ commission_rate: values.commission_rate, zone: savedZone });
     } catch (error) {
       toast.error(error.message || `Failed to save contract for ${rider.name}.`, "Update Failed");
     }
@@ -608,12 +669,12 @@ function RiderContractModal({ isOpen, rider, modalType, onClose, onSuccess }) {
             <Bike size={28} />
           </div>
           <h3 className="text-xl font-black text-slate-900 uppercase italic">
-            {modalType === 'APPROVE' ? 'Activate Courier Account' : 'Update Contract Terms'}
+            {modalType === 'APPROVE' ? 'Activate Courier Account' : 'Update Contract & Zone'}
           </h3>
           <p className="text-slate-500 font-bold text-xs mt-1">{rider.name}</p>
         </div>
 
-        <form onSubmit={handleSubmit(onSubmit)} className="space-y-6">
+        <form onSubmit={handleSubmit(onSubmit)} className="space-y-5">
           <div>
             <FormLabel required htmlFor="commission_rate" hint="Standard is 20%">
               Commission Rate (%)
@@ -633,6 +694,24 @@ function RiderContractModal({ isOpen, rider, modalType, onClose, onSuccess }) {
               <span className="absolute right-6 top-1/2 -translate-y-1/2 font-black text-slate-300 text-xl">%</span>
             </div>
             <FormError message={errors.commission_rate?.message} />
+          </div>
+
+          <div>
+            <FormLabel required htmlFor="contract_zone">
+              Operating Zone
+            </FormLabel>
+            <select
+              id="contract_zone"
+              className="w-full px-4 py-3 rounded-xl border border-slate-200 text-sm font-bold text-slate-900 outline-none focus:border-indigo-600"
+              {...register('zone')}
+            >
+              {availableZones.map((z) => (
+                <option key={z.id || z.name} value={z.name}>
+                  {z.name}
+                </option>
+              ))}
+            </select>
+            <FormError message={errors.zone?.message} />
           </div>
 
           <div className="grid grid-cols-2 gap-3 pt-2">
@@ -670,6 +749,8 @@ function AddRiderModal({ isOpen, zones = [], onClose, onSuccess }) {
     resolver: zodResolver(riderFormSchema),
     defaultValues: {
       name: '',
+      email: '',
+      password: '',
       phone: '',
       vehicle_type: 'BIKE',
       zone: availableZones[0]?.name || 'Douala - Akwa',
@@ -681,10 +762,21 @@ function AddRiderModal({ isOpen, zones = [], onClose, onSuccess }) {
   const onSubmit = async (values) => {
     try {
       const token = localStorage.getItem('token');
+      const matchedZone = availableZones.find((z) => z.name === values.zone);
+      const payload = {
+        full_name: values.name,
+        email: values.email,
+        password: values.password,
+        phone: values.phone,
+        vehicle_type: values.vehicle_type,
+        current_zone: values.zone,
+        zone_id: matchedZone?.id,
+        commission_rate: values.commission_rate,
+      };
       const res = await fetch(`${API_URL}/admin/riders`, {
         method: 'POST',
         headers: { 'Content-Type': 'application/json', 'Authorization': `Bearer ${token}` },
-        body: JSON.stringify(values),
+        body: JSON.stringify(payload),
       });
 
       const data = await res.json().catch(() => ({}));
@@ -694,21 +786,25 @@ function AddRiderModal({ isOpen, zones = [], onClose, onSuccess }) {
             (res.status === 404
               ? 'Direct rider creation is not enabled on the server. Couriers must apply via the signup portal and be approved in Approvals.'
               : 'Failed to register courier.'),
-          'Onboarding Unavailable'
+          'Onboarding Error'
         );
         return;
       }
 
-      const newRider = data.rider || data || {
-        id: data.id,
-        name: values.name,
-        phone: values.phone,
-        vehicle_type: values.vehicle_type,
-        zone: values.zone,
-        commission_rate: values.commission_rate,
-        account_status: 'ACTIVE',
-        wallet_balance: 0,
-      };
+      const raw = data.rider || data;
+      const newRider = raw?.id
+        ? {
+            id: raw.id,
+            name: values.name,
+            email: values.email,
+            phone: values.phone,
+            vehicle_type: values.vehicle_type,
+            zone: raw.current_zone || values.zone,
+            commission_rate: Number(raw.delivery_commission_rate ?? values.commission_rate),
+            account_status: raw.account_status || 'ACTIVE',
+            wallet_balance: Number(raw.wallet_balance || 0),
+          }
+        : null;
 
       toast.success(`Rider ${values.name} onboarded into fleet.`, 'Courier Registered');
       onSuccess(newRider);
@@ -749,6 +845,36 @@ function AddRiderModal({ isOpen, zones = [], onClose, onSuccess }) {
               {...register('name')}
             />
             <FormError message={errors.name?.message} />
+          </div>
+
+          <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
+            <div>
+              <FormLabel required htmlFor="email">Login Email</FormLabel>
+              <input 
+                id="email"
+                type="email"
+                placeholder="rider@zamdey.com"
+                className={`w-full px-4 py-3 rounded-xl border text-sm font-bold text-slate-900 outline-none ${
+                  errors.email ? 'border-rose-400 bg-rose-50/20' : 'border-slate-200 focus:border-indigo-600'
+                }`}
+                {...register('email')}
+              />
+              <FormError message={errors.email?.message} />
+            </div>
+
+            <div>
+              <FormLabel required htmlFor="password">Temporary Password</FormLabel>
+              <input 
+                id="password"
+                type="password"
+                placeholder="Min 6 chars"
+                className={`w-full px-4 py-3 rounded-xl border text-sm font-bold text-slate-900 outline-none ${
+                  errors.password ? 'border-rose-400 bg-rose-50/20' : 'border-slate-200 focus:border-indigo-600'
+                }`}
+                {...register('password')}
+              />
+              <FormError message={errors.password?.message} />
+            </div>
           </div>
 
           <div>

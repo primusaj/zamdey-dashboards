@@ -111,7 +111,7 @@ export default function RiderDashboard({ zones: propZones = [], platformSettings
 
   const formatOrder = useCallback((raw) => {
     const current = raw?.order || raw || {};
-    const isLocked = current.status === 'ACCEPTED';
+    const isLocked = current.status === 'ACCEPTED' || current.status === 'RIDER_ASSIGNED';
     const id = current.id || current._id;
     const deliveryFee = Number(current.delivery_fee || 0);
     const commissionRate = Number(profileRef.current?.delivery_commission_rate || 15);
@@ -279,7 +279,7 @@ export default function RiderDashboard({ zones: propZones = [], platformSettings
             .filter((o) => o.id);
 
           const ongoing = formattedOrders.filter((o) =>
-            ['ACCEPTED', 'PICKED_UP', 'ON_THE_WAY'].includes(o.status)
+            ['RIDER_ASSIGNED', 'ACCEPTED', 'PICKED_UP', 'ON_THE_WAY'].includes(o.status)
           );
           const broadcasts = formattedOrders.filter(
             (o) => o.status === 'READY_FOR_PICKUP'
@@ -1039,11 +1039,15 @@ export default function RiderDashboard({ zones: propZones = [], platformSettings
                 )}
               </div>
 
-              {order.status === 'ACCEPTED' && (
+              {(order.status === 'ACCEPTED' || order.status === 'RIDER_ASSIGNED') && (
                 <div className="space-y-2.5">
                   <div className="w-full bg-amber-50 text-amber-800 py-3.5 rounded-xl border border-amber-200 font-semibold flex items-center justify-center gap-2.5 px-4 text-xs">
                     <Loader2 size={15} className="animate-spin shrink-0" />
-                    <span>Head to kitchen. Waiting for vendor handover.</span>
+                    <span>
+                      {order.status === 'RIDER_ASSIGNED'
+                        ? 'Assigned by dispatch. Head to kitchen for handover.'
+                        : 'Head to kitchen. Waiting for vendor handover.'}
+                    </span>
                   </div>
                   <button
                     type="button"
@@ -1095,7 +1099,7 @@ export default function RiderDashboard({ zones: propZones = [], platformSettings
             Listening for vendor broadcasts
           </p>
           <p className="text-xs text-slate-400 mt-1">
-            New pickup missions in {zoneLabel} will appear here automatically.
+            Orders in {zoneLabel} appear here once the restaurant (or admin) marks them Ready for Pickup.
           </p>
         </div>
       )}
