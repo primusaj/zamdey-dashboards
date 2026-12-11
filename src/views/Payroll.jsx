@@ -69,7 +69,7 @@ export default function Payroll() {
         setConfirmBatchOpen(false);
         await fetchRiders(false);
       } else {
-        toast.error(data.message || 'Failed to execute rider batch payroll.', 'Payroll Error');
+        toast.error(data.message || data.error || 'Failed to execute rider batch payroll.', 'Payroll Error');
       }
     } catch {
       toast.error('Network error executing fleet payroll. Please retry.', 'Connection Error');
@@ -243,7 +243,7 @@ export default function Payroll() {
                         <div className="flex items-center gap-3">
                           <div
                             className={`p-2 rounded-xl ${
-                              rider.momo_provider === 'ORANGE'
+                              String(rider.momo_provider || '').toUpperCase().includes('ORANGE')
                                 ? 'bg-orange-100 text-orange-700'
                                 : 'bg-yellow-100 text-yellow-700'
                             }`}
@@ -278,8 +278,9 @@ export default function Payroll() {
                     <td className="py-4 sm:py-5 px-4 sm:px-8 text-right">
                       <button
                         type="button"
+                        disabled={processing}
                         onClick={() => setPayoutTargetRider(rider)}
-                        className="px-3.5 py-2 bg-emerald-50 hover:bg-emerald-100 text-emerald-700 rounded-xl text-[10px] font-black uppercase tracking-wider transition-colors cursor-pointer"
+                        className="px-3.5 py-2 bg-emerald-50 hover:bg-emerald-100 text-emerald-700 rounded-xl text-[10px] font-black uppercase tracking-wider transition-colors cursor-pointer disabled:opacity-50 disabled:cursor-not-allowed"
                       >
                         Single Settle
                       </button>
@@ -379,6 +380,17 @@ export default function Payroll() {
   );
 }
 
+function getDefaultRiderPaymentMethod(rider) {
+  if (!rider?.momo_number) return 'CASH';
+  return String(rider?.momo_provider || '').toUpperCase().includes('ORANGE')
+    ? 'ORANGE_MONEY'
+    : 'MTN_MOMO';
+}
+
+function generatePayoutReference() {
+  return `TXN-${Math.floor(100000 + Math.random() * 900000)}`;
+}
+
 export function SingleRiderPayoutModal({ isOpen, rider, onClose, onSuccess }) {
   const toast = useToast();
   const inFlightRef = useRef(false);
@@ -410,16 +422,27 @@ export function SingleRiderPayoutModal({ isOpen, rider, onClose, onSuccess }) {
     register,
     handleSubmit,
     watch,
+    reset,
     formState: { errors, isSubmitting },
   } = useForm({
     resolver: zodResolver(schema),
     defaultValues: {
       amount: maxPayable >= 500 ? maxPayable : 500,
-      paymentMethod: rider?.momo_provider === 'ORANGE' ? 'ORANGE_MONEY' : 'MTN_MOMO',
-      referenceNote: `TXN-${Math.floor(100000 + Math.random() * 900000)}`,
+      paymentMethod: getDefaultRiderPaymentMethod(rider),
+      referenceNote: 'TXN-100000',
     },
     mode: 'onTouched',
   });
+
+  useEffect(() => {
+    if (isOpen && rider) {
+      reset({
+        amount: maxPayable >= 500 ? maxPayable : 500,
+        paymentMethod: getDefaultRiderPaymentMethod(rider),
+        referenceNote: generatePayoutReference(),
+      });
+    }
+  }, [isOpen, rider, maxPayable, reset]);
 
   const selectedMethod = watch('paymentMethod');
   const missingMoMoForGateway = selectedMethod !== 'CASH' && !rider?.momo_number;
@@ -454,6 +477,7 @@ export function SingleRiderPayoutModal({ isOpen, rider, onClose, onSuccess }) {
       if (!res.ok) {
         toast.error(
           data.message ||
+            data.error ||
             (res.status === 404
               ? 'Individual rider payout endpoint (POST /api/admin/payout/:id) is not configured on the backend yet. Use Execute Batch Payroll instead.'
               : 'Failed to disburse rider payout.'),
@@ -475,11 +499,15 @@ export function SingleRiderPayoutModal({ isOpen, rider, onClose, onSuccess }) {
     }
   };
 
-  if (!isOpen) return null;
+  if (!isOpen || !rider) return null;
 
   return (
-    <div className="fixed inset-0 z-50 flex items-center justify-center p-4 bg-slate-900/60 backdrop-blur-sm animate-in fade-in">
-      <div className="bg-white w-full max-w-md rounded-3xl overflow-hidden shadow-2xl animate-in zoom-in-95 max-h-[90vh] flex flex-col">
+    <div className="fixed inset-0 z-50 flex items-center justify-center p-4 animate-in fade-in">
+      <div
+        className="absolute inset-0 bg-slate-900/60 backdrop-blur-sm"
+        onClick={() => !isSubmitting && onClose()}
+      />
+      <div className="bg-white w-full max-w-md rounded-3xl overflow-hidden shadow-2xl animate-in zoom-in-95 max-h-[90vh] flex flex-col relative z-10">
         <div className="p-6 bg-slate-50 border-b border-slate-100 flex justify-between items-center shrink-0">
           <div>
             <h3 className="text-xl font-black uppercase text-slate-900">Direct Rider Payout</h3>
@@ -489,8 +517,9 @@ export function SingleRiderPayoutModal({ isOpen, rider, onClose, onSuccess }) {
           </div>
           <button
             type="button"
+            disabled={isSubmitting}
             onClick={() => !isSubmitting && onClose()}
-            className="w-8 h-8 flex items-center justify-center bg-slate-200 text-slate-500 hover:bg-rose-100 hover:text-rose-500 rounded-full transition-colors cursor-pointer"
+            className="w-8 h-8 flex items-center justify-center bg-slate-200 text-slate-500 hover:bg-rose-100 hover:text-rose-500 rounded-full transition-colors cursor-pointer disabled:opacity-50"
           >
             <X size={16} />
           </button>
@@ -510,10 +539,28 @@ export function SingleRiderPayoutModal({ isOpen, rider, onClose, onSuccess }) {
               </>
             ) : (
               <p className="font-bold text-amber-700 flex items-center gap-1.5">
-                <AlertTriangle size={14} /> No MoMo number saved (only Cash allowed)
+                <AlertTriangle size={14} /> No MoMo number saved — Cash settlement selected by default
               </p>
             )}
           </div>
+
+          {maxPayable < 500 && (
+            <div className="p-3.5 rounded-xl bg-amber-50 border border-amber-200 text-xs text-amber-900 font-medium flex items-start gap-2">
+              <AlertTriangle size={15} className="text-amber-600 shrink-0 mt-0.5" />
+              <span>
+                Minimum direct settlement is <b>500 XAF</b> (current balance: <b>{maxPayable.toLocaleString()} XAF</b>). Use <b>Execute Batch Payroll</b> if eligible, or wait until earnings reach 500 XAF.
+              </span>
+            </div>
+          )}
+
+          {missingMoMoForGateway && (
+            <div className="p-3.5 rounded-xl bg-rose-50 border border-rose-200 text-xs text-rose-800 font-medium flex items-start gap-2">
+              <AlertTriangle size={15} className="text-rose-600 shrink-0 mt-0.5" />
+              <span>
+                Mobile Money payout requires a registered MoMo number on the rider&apos;s profile. Switch to <b>Cash Over-The-Counter</b> or ask the rider to set MoMo details in their Wallet.
+              </span>
+            </div>
+          )}
 
           <div>
             <FormLabel required htmlFor="amount" hint={`Max: ${maxPayable.toLocaleString()} XAF`}>
@@ -561,14 +608,22 @@ export function SingleRiderPayoutModal({ isOpen, rider, onClose, onSuccess }) {
             <FormError message={errors.referenceNote?.message} />
           </div>
 
-          <div className="pt-2">
+          <div className="pt-2 grid grid-cols-3 gap-3">
+            <button
+              type="button"
+              disabled={isSubmitting}
+              onClick={onClose}
+              className="py-3.5 bg-slate-100 hover:bg-slate-200 text-slate-700 rounded-xl font-black uppercase tracking-wider text-xs cursor-pointer disabled:opacity-50"
+            >
+              Cancel
+            </button>
             <button
               type="submit"
               disabled={isSubmitting || maxPayable < 500 || missingMoMoForGateway}
-              className="w-full py-4 bg-emerald-600 hover:bg-emerald-700 text-white rounded-xl font-black uppercase tracking-widest text-xs flex items-center justify-center gap-2 cursor-pointer shadow-lg shadow-emerald-600/20 disabled:opacity-50"
+              className="col-span-2 py-3.5 bg-emerald-600 hover:bg-emerald-700 text-white rounded-xl font-black uppercase tracking-widest text-xs flex items-center justify-center gap-2 cursor-pointer shadow-lg shadow-emerald-600/20 disabled:opacity-50 disabled:cursor-not-allowed"
             >
               {isSubmitting ? <Loader2 size={16} className="animate-spin" /> : <Banknote size={16} />}
-              Confirm Individual Settlement
+              Confirm Settlement
             </button>
           </div>
         </form>

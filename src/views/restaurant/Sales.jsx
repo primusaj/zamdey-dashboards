@@ -96,7 +96,44 @@ const CustomTooltip = ({ active, payload, label }) => {
   return null;
 };
 
-export default function Sales({ user }) {
+function getVendorPayoutStatusBadge(status) {
+  const s = String(status || 'PENDING').toUpperCase();
+  if (s === 'COMPLETED' || s === 'PAID' || s === 'APPROVED') {
+    return {
+      className: 'bg-emerald-50 text-emerald-700',
+      label: 'Paid',
+      kind: 'PAID',
+    };
+  }
+  if (s === 'CANCELLED' || s === 'REJECTED') {
+    return {
+      className: 'bg-rose-50 text-rose-700',
+      label: 'Rejected & Refunded',
+      kind: 'REJECTED',
+    };
+  }
+  if (s === 'FAILED') {
+    return {
+      className: 'bg-rose-50 text-rose-700',
+      label: 'Transfer Failed',
+      kind: 'FAILED',
+    };
+  }
+  if (s === 'PROCESSING') {
+    return {
+      className: 'bg-blue-50 text-blue-700',
+      label: 'Processing',
+      kind: 'PROCESSING',
+    };
+  }
+  return {
+    className: 'bg-amber-50 text-amber-700',
+    label: 'Pending Admin Approval',
+    kind: 'PENDING',
+  };
+}
+
+export default function Sales({ user, onNavigateSettings }) {
   const toast = useToast();
   const [data, setData] = useState(null);
   const [profile, setProfile] = useState(null);
@@ -529,7 +566,9 @@ export default function Sales({ user }) {
                   </tr>
                 </thead>
                 <tbody>
-                  {payoutRequests.map((req) => (
+                  {payoutRequests.map((req) => {
+                    const badge = getVendorPayoutStatusBadge(req.status);
+                    return (
                     <tr key={req.id} className="border-b border-slate-50 text-xs">
                       <td className="py-3.5 px-4 font-bold text-slate-700">
                         {new Date(req.created_at).toLocaleString()}
@@ -541,25 +580,25 @@ export default function Sales({ user }) {
                         {(req.momo_provider || profile?.momo_provider || 'MoMo')} · {req.momo_number || profile?.momo_number || 'Configured'}
                       </td>
                       <td className="py-3.5 px-4">
-                        {req.status === 'COMPLETED' ? (
-                          <span className="inline-flex items-center gap-1 px-2.5 py-1 rounded-lg bg-emerald-50 text-emerald-700 text-[10px] font-black uppercase">
-                            <CheckCircle2 size={12} /> Paid
-                          </span>
-                        ) : req.status === 'CANCELLED' ? (
-                          <span className="inline-flex items-center gap-1 px-2.5 py-1 rounded-lg bg-rose-50 text-rose-700 text-[10px] font-black uppercase">
-                            <XCircle size={12} /> Rejected &amp; Refunded
-                          </span>
-                        ) : (
-                          <span className="inline-flex items-center gap-1 px-2.5 py-1 rounded-lg bg-amber-50 text-amber-700 text-[10px] font-black uppercase">
-                            <Clock size={12} /> Pending Admin Approval
-                          </span>
-                        )}
+                        <span className={`inline-flex items-center gap-1 px-2.5 py-1 rounded-lg ${badge.className} text-[10px] font-black uppercase`}>
+                          {badge.kind === 'PAID' ? (
+                            <CheckCircle2 size={12} />
+                          ) : badge.kind === 'REJECTED' || badge.kind === 'FAILED' ? (
+                            <XCircle size={12} />
+                          ) : badge.kind === 'PROCESSING' ? (
+                            <Loader2 size={12} className="animate-spin" />
+                          ) : (
+                            <Clock size={12} />
+                          )}
+                          {badge.label}
+                        </span>
                       </td>
                       <td className="py-3.5 px-4 text-right text-slate-400 font-medium">
                         {req.processed_at ? new Date(req.processed_at).toLocaleDateString() : '—'}
                       </td>
                     </tr>
-                  ))}
+                    );
+                  })}
                 </tbody>
               </table>
             </div>
@@ -577,6 +616,7 @@ export default function Sales({ user }) {
         onClose={() => setIsWithdrawModalOpen(false)}
         maxEarnings={availableBalance}
         profile={profile}
+        onNavigateSettings={onNavigateSettings}
         onSuccess={(createdReq) => {
           if (createdReq) {
             setPayoutRequests((prev) => [createdReq, ...prev]);
@@ -588,7 +628,7 @@ export default function Sales({ user }) {
   );
 }
 
-function RestaurantWithdrawalModal({ isOpen, onClose, maxEarnings, profile, onSuccess }) {
+function RestaurantWithdrawalModal({ isOpen, onClose, maxEarnings, profile, onNavigateSettings, onSuccess }) {
   const toast = useToast();
   const [submittingLock, setSubmittingLock] = useState(false);
   const balance = Math.max(0, Math.floor(Number(maxEarnings) || 0));
@@ -648,7 +688,7 @@ function RestaurantWithdrawalModal({ isOpen, onClose, maxEarnings, profile, onSu
 
       const responseBody = await res.json().catch(() => ({}));
       if (!res.ok) {
-        toast.error(responseBody.message || 'Failed to submit payout request.', 'Withdrawal Failed');
+        toast.error(responseBody.message || responseBody.error || 'Failed to submit payout request.', 'Withdrawal Failed');
         return;
       }
 
@@ -688,12 +728,26 @@ function RestaurantWithdrawalModal({ isOpen, onClose, maxEarnings, profile, onSu
 
         <div className="p-5 sm:p-8 overflow-y-auto flex-1">
           {!hasMoMoDetails ? (
-            <div className="bg-rose-50 border border-rose-200 rounded-2xl p-6 text-center">
-              <AlertCircle className="mx-auto text-rose-500 mb-3" size={36} />
-              <h4 className="text-sm font-black text-rose-900 uppercase tracking-widest mb-2">Missing Payment Info</h4>
-              <p className="text-xs font-medium text-rose-700">
-                Configure your Mobile Money provider, number, and registered account holder name in the <b>Settings</b> tab before withdrawing funds.
-              </p>
+            <div className="bg-rose-50 border border-rose-200 rounded-2xl p-6 text-center space-y-4">
+              <AlertCircle className="mx-auto text-rose-500" size={36} />
+              <div>
+                <h4 className="text-sm font-black text-rose-900 uppercase tracking-widest mb-2">Missing Payment Info</h4>
+                <p className="text-xs font-medium text-rose-700">
+                  Configure your Mobile Money provider, number, and registered account holder name in the <b>Settings</b> tab before withdrawing funds.
+                </p>
+              </div>
+              {onNavigateSettings && (
+                <button
+                  type="button"
+                  onClick={() => {
+                    onClose();
+                    onNavigateSettings();
+                  }}
+                  className="w-full py-3 rounded-xl bg-slate-900 text-white text-xs font-black uppercase tracking-wider hover:bg-indigo-700 transition-colors cursor-pointer"
+                >
+                  Configure MoMo in Settings
+                </button>
+              )}
             </div>
           ) : balance < 1000 ? (
             <div className="bg-amber-50 border border-amber-200 rounded-2xl p-6 text-center">

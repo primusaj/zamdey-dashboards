@@ -168,7 +168,7 @@ export default function Riders({ locations = [] }) {
         headers: { 'Authorization': `Bearer ${token}` }
       });
       const data = await res.json().catch(() => ({}));
-      if (!res.ok) throw new Error(data.message || 'Batch payout failed');
+      if (!res.ok) throw new Error(data.message || data.error || 'Batch payout failed');
       toast.success(data.message || `Fleet batch payroll processed.`, "Batch Payout Completed");
       setConfirmBatchOpen(false);
       await fetchRiders();
@@ -189,7 +189,7 @@ export default function Riders({ locations = [] }) {
       });
       const data = await res.json().catch(() => ({}));
       if (!res.ok) {
-        toast.error(data.message || `Could not clear lock for ${rider.name}.`, "Reset Failed");
+        toast.error(data.message || data.error || `Could not clear lock for ${rider.name}.`, "Reset Failed");
         return;
       }
       toast.success(`Active assignment lock cleared for ${rider.name}. Status reset to Available.`, "Lock Overridden");
@@ -244,9 +244,9 @@ export default function Riders({ locations = [] }) {
               <button 
                 type="button"
                 onClick={handleBatchPayout} 
-                disabled={totalFleetBalance <= 0} 
-                className={`px-4 py-3 rounded-xl font-bold text-white flex items-center justify-center gap-2 shadow-lg transition-all active:scale-95 text-xs uppercase tracking-wider min-h-[44px] cursor-pointer ${
-                  totalFleetBalance > 0 ? 'bg-slate-900 hover:bg-slate-800' : 'bg-slate-200 cursor-not-allowed text-slate-400'
+                disabled={totalFleetBalance <= 0 || processingBatch} 
+                className={`px-4 py-3 rounded-xl font-bold text-white flex items-center justify-center gap-2 shadow-lg transition-all active:scale-95 text-xs uppercase tracking-wider min-h-[44px] ${
+                  totalFleetBalance > 0 && !processingBatch ? 'bg-slate-900 hover:bg-slate-800 cursor-pointer' : 'bg-slate-200 cursor-not-allowed text-slate-400'
                 }`}
               >
                 <Banknote size={16} /> Pay Fleet
@@ -371,7 +371,7 @@ export default function Riders({ locations = [] }) {
                       <button 
                         type="button"
                         onClick={() => handleEmergencyReset(rider)} 
-                        className="p-2 bg-rose-50 text-rose-600 rounded-lg hover:bg-rose-600 hover:text-white transition-colors" 
+                        className="p-2 bg-rose-50 text-rose-600 rounded-lg hover:bg-rose-600 hover:text-white transition-colors cursor-pointer" 
                         title="Emergency Unlock"
                       >
                         <AlertOctagon size={16} />
@@ -380,8 +380,9 @@ export default function Riders({ locations = [] }) {
                     {rider.wallet_balance > 0 && (
                       <button 
                         type="button"
+                        disabled={processingBatch}
                         onClick={() => handlePayout(rider)} 
-                        className="p-2 bg-emerald-50 text-emerald-600 rounded-lg hover:bg-emerald-600 hover:text-white transition-colors" 
+                        className="p-2 bg-emerald-50 text-emerald-600 rounded-lg hover:bg-emerald-600 hover:text-white transition-colors cursor-pointer disabled:opacity-50 disabled:cursor-not-allowed" 
                         title="Disburse Payout"
                       >
                         <Banknote size={16} />
@@ -390,7 +391,7 @@ export default function Riders({ locations = [] }) {
                     <button 
                       type="button"
                       onClick={() => handleSuspend(rider)} 
-                      className="p-2 bg-slate-50 text-slate-400 rounded-lg hover:bg-amber-500 hover:text-white transition-colors" 
+                      className="p-2 bg-slate-50 text-slate-400 rounded-lg hover:bg-amber-500 hover:text-white transition-colors cursor-pointer" 
                       title="Suspend"
                     >
                       <PauseCircle size={16} />

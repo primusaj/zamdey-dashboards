@@ -24,6 +24,50 @@ function normalizePayoutRequest(req, forcedType) {
     momo_number: party?.momo_number || req.momo_number || '',
     momo_account_name: party?.momo_account_name || req.momo_account_name || '',
     amount: Math.round(Number(req.amount) || 0),
+    statusNorm: String(req.status || 'PENDING').toUpperCase(),
+  };
+}
+
+function getAdminPayoutStatusBadge(statusNorm) {
+  if (statusNorm === 'PENDING') {
+    return {
+      className: 'bg-amber-100 text-amber-700',
+      label: 'Pending',
+      kind: 'PENDING',
+    };
+  }
+  if (statusNorm === 'PROCESSING') {
+    return {
+      className: 'bg-blue-100 text-blue-700',
+      label: 'Processing',
+      kind: 'PROCESSING',
+    };
+  }
+  if (statusNorm === 'CANCELLED' || statusNorm === 'REJECTED') {
+    return {
+      className: 'bg-rose-100 text-rose-700',
+      label: 'Rejected & Refunded',
+      kind: 'REJECTED',
+    };
+  }
+  if (statusNorm === 'FAILED') {
+    return {
+      className: 'bg-rose-100 text-rose-700',
+      label: 'Transfer Failed',
+      kind: 'FAILED',
+    };
+  }
+  if (statusNorm === 'COMPLETED' || statusNorm === 'PAID' || statusNorm === 'APPROVED') {
+    return {
+      className: 'bg-emerald-100 text-emerald-700',
+      label: 'Paid',
+      kind: 'PAID',
+    };
+  }
+  return {
+    className: 'bg-slate-100 text-slate-700',
+    label: statusNorm || 'Processed',
+    kind: 'OTHER',
   };
 }
 
@@ -116,8 +160,12 @@ export default function Finances() {
 
   const executeApprovePayout = async (req) => {
     if (inFlightRef.current) return;
-    if (!req.momo_number) {
+    if (!req?.momo_number) {
       toast.error('Recipient has no Mobile Money number configured. Reject & refund instead.', 'Missing MoMo');
+      return;
+    }
+    if ((Number(req?.amount) || 0) <= 0) {
+      toast.error('Payout amount must be greater than 0 XAF.', 'Invalid Amount');
       return;
     }
 
@@ -140,7 +188,7 @@ export default function Finances() {
         setConfirmAction(null);
         await fetchFinances(false);
       } else {
-        toast.error(result.message || 'Failed to approve payout via PawaPay.', 'Payout Failed');
+        toast.error(result.message || result.error || 'Failed to approve payout via PawaPay.', 'Payout Failed');
       }
     } catch {
       toast.error('Network error approving payout. Please retry.', 'Connection Error');
@@ -171,7 +219,7 @@ export default function Finances() {
         setConfirmAction(null);
         await fetchFinances(false);
       } else {
-        toast.error(result.message || 'Failed to reject and refund payout.', 'Refund Failed');
+        toast.error(result.message || result.error || 'Failed to reject and refund payout.', 'Refund Failed');
       }
     } catch {
       toast.error('Network error rejecting payout. Please retry.', 'Connection Error');
@@ -201,7 +249,7 @@ export default function Finances() {
         setConfirmAction(null);
         await fetchFinances(false);
       } else {
-        toast.error(result.message || 'Failed to process rider batch payroll.', 'Payroll Failed');
+        toast.error(result.message || result.error || 'Failed to process rider batch payroll.', 'Payroll Failed');
       }
     } catch {
       toast.error('Network error running rider payroll. Please retry.', 'Connection Error');
@@ -238,19 +286,19 @@ export default function Finances() {
         queueFilter === 'ALL'
           ? true
           : queueFilter === 'PENDING'
-            ? req.status === 'PENDING'
+            ? req.statusNorm === 'PENDING'
             : queueFilter === 'RESTAURANT'
               ? req.requesterType === 'RESTAURANT'
               : queueFilter === 'RIDER'
                 ? req.requesterType === 'RIDER'
-                : req.status !== 'PENDING';
+                : req.statusNorm !== 'PENDING';
 
       return matchesSearch && matchesFilter;
     });
   }, [allRequests, queueFilter, searchQuery]);
 
   const pendingCount = useMemo(
-    () => allRequests.filter((r) => r.status === 'PENDING').length,
+    () => allRequests.filter((r) => r.statusNorm === 'PENDING').length,
     [allRequests]
   );
 
@@ -437,7 +485,11 @@ export default function Finances() {
               </thead>
               <tbody>
                 {filteredRequests.length > 0 ? (
-                  filteredRequests.map((req) => (
+                  filteredRequests.map((req) => {
+                    const statusBadge = getAdminPayoutStatusBadge(req.statusNorm);
+                    const isOrange = String(req.momo_provider || '').toUpperCase().includes('ORANGE');
+                    const canApprove = Boolean(req.momo_number) && req.amount > 0;
+                    return (
                     <tr key={req.id} className="border-b border-slate-50 hover:bg-slate-50/50 transition-colors group">
                       <td className="py-4 sm:py-5 px-4 sm:px-8">
                         <div className="flex items-center gap-2">
@@ -472,7 +524,7 @@ export default function Finances() {
                           <div className="flex items-center gap-3">
                             <div
                               className={`p-2 rounded-xl ${
-                                req.momo_provider === 'ORANGE'
+                                isOrange
                                   ? 'bg-orange-100 text-orange-700'
                                   : 'bg-yellow-100 text-yellow-700'
                               }`}
@@ -496,23 +548,22 @@ export default function Finances() {
                       </td>
 
                       <td className="py-4 sm:py-5 px-4 sm:px-8">
-                        {req.status === 'PENDING' ? (
-                          <span className="bg-amber-100 text-amber-700 px-3 py-1.5 rounded-lg text-[9px] font-black uppercase tracking-widest flex items-center gap-1 w-max">
-                            <Clock size={10} /> Pending
-                          </span>
-                        ) : req.status === 'CANCELLED' ? (
-                          <span className="bg-rose-100 text-rose-700 px-3 py-1.5 rounded-lg text-[9px] font-black uppercase tracking-widest flex items-center gap-1 w-max">
-                            <XCircle size={10} /> Rejected &amp; Refunded
-                          </span>
-                        ) : (
-                          <span className="bg-emerald-100 text-emerald-700 px-3 py-1.5 rounded-lg text-[9px] font-black uppercase tracking-widest flex items-center gap-1 w-max">
-                            <CheckCircle2 size={10} /> Paid
-                          </span>
-                        )}
+                        <span className={`${statusBadge.className} px-3 py-1.5 rounded-lg text-[9px] font-black uppercase tracking-widest flex items-center gap-1 w-max`}>
+                          {statusBadge.kind === 'PENDING' ? (
+                            <Clock size={10} />
+                          ) : statusBadge.kind === 'PROCESSING' ? (
+                            <Loader2 size={10} className="animate-spin" />
+                          ) : statusBadge.kind === 'REJECTED' || statusBadge.kind === 'FAILED' ? (
+                            <XCircle size={10} />
+                          ) : (
+                            <CheckCircle2 size={10} />
+                          )}
+                          {statusBadge.label}
+                        </span>
                       </td>
 
                       <td className="py-4 sm:py-5 px-4 sm:px-8 text-right">
-                        {req.status === 'PENDING' ? (
+                        {req.statusNorm === 'PENDING' ? (
                           <div className="flex items-center justify-end gap-2">
                             <button
                               type="button"
@@ -526,8 +577,8 @@ export default function Finances() {
                             <button
                               type="button"
                               onClick={() => setConfirmAction({ mode: 'APPROVE', request: req })}
-                              disabled={processingId === req.id || !req.momo_number}
-                              title={!req.momo_number ? 'Cannot disburse without recipient MoMo number' : undefined}
+                              disabled={processingId === req.id || !canApprove}
+                              title={!req.momo_number ? 'Cannot disburse without recipient MoMo number' : req.amount <= 0 ? 'Invalid payout amount' : undefined}
                               className="bg-slate-900 text-white px-4 py-2.5 rounded-xl text-[10px] font-black uppercase tracking-widest hover:bg-emerald-600 transition-all shadow-lg flex items-center gap-2 disabled:opacity-40 disabled:cursor-not-allowed min-h-[40px] cursor-pointer"
                             >
                               {processingId === req.id ? <Loader2 size={14} className="animate-spin" /> : <Check size={14} />}
@@ -541,7 +592,8 @@ export default function Finances() {
                         )}
                       </td>
                     </tr>
-                  ))
+                    );
+                  })
                 ) : (
                   <tr>
                     <td colSpan="5" className="py-16 text-center">
@@ -658,9 +710,9 @@ function PayoutConfirmationModal({ action, busy, onClose, onConfirm }) {
             </button>
             <button
               type="button"
-              disabled={busy}
+              disabled={busy || (isApprove && (!req?.momo_number || (Number(req?.amount) || 0) <= 0))}
               onClick={onConfirm}
-              className={`py-3 rounded-xl text-white text-xs font-black uppercase tracking-wider flex items-center justify-center gap-2 cursor-pointer disabled:opacity-50 ${
+              className={`py-3 rounded-xl text-white text-xs font-black uppercase tracking-wider flex items-center justify-center gap-2 cursor-pointer disabled:opacity-50 disabled:cursor-not-allowed ${
                 isReject
                   ? 'bg-rose-600 hover:bg-rose-700'
                   : isApprove

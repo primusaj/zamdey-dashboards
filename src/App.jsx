@@ -262,7 +262,7 @@ export default function App() {
       switch (activeView) {
         case 'Dashboard': return <RestaurantDashboard restaurantName={identity} user={user} zones={locations} />;
         case 'Inventory': return <Inventory restaurantName={identity} user={user} />;
-        case 'Sales':     return <Sales restaurantName={identity} restaurants={restaurantsList} user={user} />;
+        case 'Sales':     return <Sales restaurantName={identity} restaurants={restaurantsList} user={user} onNavigateSettings={() => setActiveView('Settings')} />;
         case 'Kitchen':   return <Kitchen restaurantName={identity} user={user} zones={locations} />;
         case 'Settings':  return <RestaurantSettings restaurantName={identity} zones={locations} user={user} />;
         default:          return <RestaurantDashboard restaurantName={identity} user={user} zones={locations} />;

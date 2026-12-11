@@ -41,6 +41,23 @@ const riderMomoSchema = z.object({
     .max(80, 'Account holder name cannot exceed 80 characters'),
 });
 
+function getRiderPayoutStatusBadge(status) {
+  const s = String(status || 'PENDING').toUpperCase();
+  if (s === 'COMPLETED' || s === 'PAID' || s === 'APPROVED') {
+    return { className: 'bg-emerald-50 text-emerald-700', label: 'Paid', kind: 'PAID' };
+  }
+  if (s === 'CANCELLED' || s === 'REJECTED') {
+    return { className: 'bg-rose-50 text-rose-700', label: 'Refunded', kind: 'REJECTED' };
+  }
+  if (s === 'FAILED') {
+    return { className: 'bg-rose-50 text-rose-700', label: 'Failed', kind: 'FAILED' };
+  }
+  if (s === 'PROCESSING') {
+    return { className: 'bg-blue-50 text-blue-700', label: 'Processing', kind: 'PROCESSING' };
+  }
+  return { className: 'bg-amber-50 text-amber-700', label: 'Pending', kind: 'PENDING' };
+}
+
 export default function RiderEarnings({ user }) {
   const toast = useToast();
   const [rider, setRider] = useState(null);
@@ -265,7 +282,9 @@ export default function RiderEarnings({ user }) {
         </h4>
 
         {payoutRequests.length > 0 ? (
-          payoutRequests.map((req) => (
+          payoutRequests.map((req) => {
+            const badge = getRiderPayoutStatusBadge(req.status);
+            return (
             <div
               key={req.id}
               className="bg-white border border-slate-200 rounded-2xl p-4 flex justify-between items-center shadow-sm gap-3"
@@ -282,22 +301,22 @@ export default function RiderEarnings({ user }) {
                 </p>
               </div>
               <div className="shrink-0 text-right">
-                {req.status === 'COMPLETED' ? (
-                  <span className="inline-flex items-center gap-1 px-2.5 py-1 rounded-lg bg-emerald-50 text-emerald-700 text-[10px] font-bold uppercase">
-                    <CheckCircle2 size={12} /> Paid
-                  </span>
-                ) : req.status === 'CANCELLED' ? (
-                  <span className="inline-flex items-center gap-1 px-2.5 py-1 rounded-lg bg-rose-50 text-rose-700 text-[10px] font-bold uppercase">
-                    <XCircle size={12} /> Refunded
-                  </span>
-                ) : (
-                  <span className="inline-flex items-center gap-1 px-2.5 py-1 rounded-lg bg-amber-50 text-amber-700 text-[10px] font-bold uppercase">
-                    <Clock size={12} /> Pending
-                  </span>
-                )}
+                <span className={`inline-flex items-center gap-1 px-2.5 py-1 rounded-lg ${badge.className} text-[10px] font-bold uppercase`}>
+                  {badge.kind === 'PAID' ? (
+                    <CheckCircle2 size={12} />
+                  ) : badge.kind === 'REJECTED' || badge.kind === 'FAILED' ? (
+                    <XCircle size={12} />
+                  ) : badge.kind === 'PROCESSING' ? (
+                    <Loader2 size={12} className="animate-spin" />
+                  ) : (
+                    <Clock size={12} />
+                  )}
+                  {badge.label}
+                </span>
               </div>
             </div>
-          ))
+            );
+          })
         ) : (
           <div className="text-center py-6 bg-white rounded-2xl border border-dashed border-slate-200">
             <p className="text-xs font-semibold text-slate-400">
@@ -463,6 +482,7 @@ function RiderWithdrawalModal({
       if (!res.ok) {
         toast.error(
           body.message ||
+            body.error ||
             (res.status === 404
               ? 'Rider withdrawal request endpoint (/api/rider/payout-request) is not deployed on the backend yet.'
               : 'Failed to submit withdrawal request.'),
@@ -610,7 +630,7 @@ function RiderMoMoModal({ isOpen, onClose, rider, onSuccess }) {
   } = useForm({
     resolver: zodResolver(riderMomoSchema),
     defaultValues: {
-      momo_provider: rider?.momo_provider || 'MTN',
+      momo_provider: String(rider?.momo_provider || '').toUpperCase().includes('ORANGE') ? 'ORANGE' : 'MTN',
       momo_number: rider?.momo_number || '',
       momo_account_name: rider?.momo_account_name || '',
     },
@@ -620,7 +640,7 @@ function RiderMoMoModal({ isOpen, onClose, rider, onSuccess }) {
   useEffect(() => {
     if (isOpen) {
       reset({
-        momo_provider: rider?.momo_provider === 'ORANGE' ? 'ORANGE' : 'MTN',
+        momo_provider: String(rider?.momo_provider || '').toUpperCase().includes('ORANGE') ? 'ORANGE' : 'MTN',
         momo_number: rider?.momo_number || '',
         momo_account_name: rider?.momo_account_name || '',
       });
@@ -649,6 +669,7 @@ function RiderMoMoModal({ isOpen, onClose, rider, onSuccess }) {
       if (!res.ok) {
         toast.error(
           body.message ||
+            body.error ||
             (res.status === 404
               ? 'Rider profile MoMo update endpoint (/api/rider/profile PUT) is not deployed on the backend yet.'
               : 'Failed to update Mobile Money details.'),

@@ -153,7 +153,7 @@ export default function RestaurantSettings({ zones = [] }) {
             phone: data.phone || '',
             zone_id: data.zone_id || (zones[0]?.id || ''),
             minimum_order_value: data.minimum_order_value ?? 0,
-            momo_provider: data.momo_provider || 'MTN',
+            momo_provider: String(data.momo_provider || '').toUpperCase().includes('ORANGE') ? 'ORANGE' : 'MTN',
             momo_number: data.momo_number || '',
             momo_account_name: data.momo_account_name || '',
           });
@@ -239,7 +239,7 @@ export default function RestaurantSettings({ zones = [] }) {
       if (res.ok) {
         toast.success("Storefront settings and profile branding updated successfully!", "Settings Published");
       } else {
-        toast.error(resData.message || "Failed to save storefront settings.", "Save Failed");
+        toast.error(resData.message || resData.error || "Failed to save storefront settings.", "Save Failed");
       }
     } catch {
       toast.error("Network error saving storefront settings. Please retry.", "Connection Error");
