@@ -45,6 +45,7 @@ import {
   API_URL,
   DEFAULT_ZONES,
   PLATFORM_SETTINGS_CHANNEL,
+  PLATFORM_SETTINGS_EVENT,
   PLATFORM_SETTINGS_STORAGE_KEY,
   fetchLiveZones,
   fetchPlatformSettings,
@@ -189,6 +190,11 @@ export default function App() {
       }
     };
 
+    const handleCustomSettingsEvent = (event) => {
+      const parsed = normalizePlatformSettings(event.detail);
+      if (parsed) setPlatformSettings(parsed);
+    };
+
     let channel = null;
     if (typeof BroadcastChannel !== 'undefined') {
       channel = new BroadcastChannel(PLATFORM_SETTINGS_CHANNEL);
@@ -199,12 +205,14 @@ export default function App() {
     }
 
     window.addEventListener('storage', handleStorage);
+    window.addEventListener(PLATFORM_SETTINGS_EVENT, handleCustomSettingsEvent);
     window.addEventListener('focus', handleVisibilityOrFocus);
     document.addEventListener('visibilitychange', handleVisibilityOrFocus);
     const interval = setInterval(refreshSettings, 60000);
 
     return () => {
       window.removeEventListener('storage', handleStorage);
+      window.removeEventListener(PLATFORM_SETTINGS_EVENT, handleCustomSettingsEvent);
       window.removeEventListener('focus', handleVisibilityOrFocus);
       document.removeEventListener('visibilitychange', handleVisibilityOrFocus);
       clearInterval(interval);
@@ -222,7 +230,6 @@ export default function App() {
       }
 
       const finalUser = normalizeUser(loggedInUser, token);
-      console.log("✅ Session Started for:", finalUser.role);
 
       setUser(finalUser);
       localStorage.setItem('zamdey_user', JSON.stringify(finalUser));
@@ -269,7 +276,7 @@ export default function App() {
         case 'Approvals':    return <Approvals />;
         case 'Operations':   return <Operations locations={locations} />;
         case 'Zones':        return <Zones locations={locations} setLocations={setLocations} />; 
-        case 'Riders':       return <Riders />; 
+        case 'Riders':       return <Riders locations={locations} />; 
         case 'Restaurants':  return <Restaurants locations={locations} restaurants={restaurantsList} />;
         case 'Finances':     return <Finances restaurants={restaurantsList} />;
         case 'Payroll':      return <Payroll />; 

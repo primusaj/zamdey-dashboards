@@ -53,6 +53,7 @@ export async function fetchSafeZones() {
 
 export const PLATFORM_SETTINGS_STORAGE_KEY = 'zamdey_platform_settings';
 export const PLATFORM_SETTINGS_CHANNEL = 'zamdey_platform_settings';
+export const PLATFORM_SETTINGS_EVENT = 'zamdey:platform_settings_updated';
 
 export function formatWhatsAppDigits(value) {
   const digits = String(value || '').replace(/\D/g, '');
@@ -108,6 +109,13 @@ export function broadcastPlatformSettings(settings) {
   } catch {
     // BroadcastChannel unavailable
   }
+  try {
+    if (typeof window !== 'undefined') {
+      window.dispatchEvent(new CustomEvent(PLATFORM_SETTINGS_EVENT, { detail: normalized }));
+    }
+  } catch {
+    // Ignore custom event dispatch errors
+  }
   return normalized;
 }
 
@@ -117,11 +125,13 @@ export async function fetchPlatformSettings(token, isAdmin = false) {
     : [`${API_URL}/auth/support`];
 
   for (const url of endpoints) {
+    const controller = new AbortController();
+    const timeoutId = setTimeout(() => controller.abort(), 15000);
     try {
       const headers = url.includes('/admin/settings') && token
         ? { Authorization: `Bearer ${token}` }
         : undefined;
-      const res = await fetch(url, { headers, cache: 'no-store' });
+      const res = await fetch(url, { headers, cache: 'no-store', signal: controller.signal });
       if (!res.ok) continue;
       const json = await res.json();
       const normalized = normalizePlatformSettings(json);
@@ -135,6 +145,8 @@ export async function fetchPlatformSettings(token, isAdmin = false) {
       }
     } catch {
       // Try next endpoint
+    } finally {
+      clearTimeout(timeoutId);
     }
   }
 

@@ -1,4 +1,4 @@
-import React, { useState, useEffect, useRef } from 'react';
+import React, { useState, useEffect, useRef, useCallback } from 'react';
 import { 
   Phone, Search, DollarSign, Loader2, Bike, 
   Wallet, Pencil, Banknote, Download, Trash2, X, Check, PauseCircle,
@@ -11,7 +11,7 @@ import { riderFormSchema, commissionRateSchema } from '../schemas';
 import { FormError, FormLabel } from '../components/FormField';
 import { SingleRiderPayoutModal } from './Payroll';
 
-import { API_URL } from '../config';
+import { API_URL, DEFAULT_ZONES } from '../config';
 
 const StatWidget = ({ label, value, sub, color }) => (
   <div className="bg-white p-4 rounded-2xl border border-slate-100 shadow-sm flex flex-col min-w-[160px]">
@@ -21,7 +21,7 @@ const StatWidget = ({ label, value, sub, color }) => (
   </div>
 );
 
-export default function Riders() {
+export default function Riders({ locations = [] }) {
   const toast = useToast();
   const [riders, setRiders] = useState([]);
   const [loading, setLoading] = useState(true);
@@ -35,32 +35,40 @@ export default function Riders() {
   const [payoutTargetRider, setPayoutTargetRider] = useState(null);
   const [confirmBatchOpen, setConfirmBatchOpen] = useState(false);
   const [processingBatch, setProcessingBatch] = useState(false);
+  const [deleteTargetRider, setDeleteTargetRider] = useState(null);
   const batchInFlightRef = useRef(false);
 
-  const fetchRiders = async () => {
+  const defaultZoneName = locations[0]?.name || "Douala - Akwa";
+
+  const fetchRiders = useCallback(async () => {
     try {
       const token = localStorage.getItem('token');
       const res = await fetch(`${API_URL}/admin/riders`, { headers: { 'Authorization': `Bearer ${token}` } });
+      if (!res.ok) {
+        toast.error('Could not load rider fleet roster.', 'Sync Failed');
+        return;
+      }
       const data = await res.json();
       
       const cleanData = Array.isArray(data) ? data.map(r => ({
           ...r,
           account_status: r.account_status || 'PENDING',
-          wallet_balance: r.wallet_balance || 0,
-          commission_rate: r.commission_rate ?? 20,
-          zone: r.current_zone || r.zone || "Douala - Akwa",
+          wallet_balance: Number(r.wallet_balance) || 0,
+          commission_rate: Number(r.commission_rate ?? 20),
+          zone: r.current_zone || r.zone || defaultZoneName,
           vehicle_type: r.vehicle_type || 'BIKE'
       })) : [];
 
       setRiders(cleanData); 
     } catch (error) { 
-      console.error("Failed to load riders", error); 
+      console.error("Failed to load riders", error);
+      toast.error('Network error loading rider fleet.', 'Connection Error');
     } finally { 
       setLoading(false); 
     }
-  };
+  }, [defaultZoneName, toast]);
 
-  useEffect(() => { fetchRiders(); }, []);
+  useEffect(() => { fetchRiders(); }, [fetchRiders]);
 
   const exportToCSV = () => {
     if (riders.length === 0) {
@@ -118,7 +126,7 @@ export default function Riders() {
   };
 
   const handlePayout = (rider) => {
-    if (!rider.wallet_balance || rider.wallet_balance <= 0) {
+    if ((Number(rider.wallet_balance) || 0) <= 0) {
       toast.info(`Rider ${rider.name} has zero pending wallet balance.`, "No Balance Due");
       return;
     }
@@ -126,7 +134,7 @@ export default function Riders() {
   };
 
   const handleBatchPayout = () => {
-    const totalDue = riders.reduce((acc, r) => acc + (r.wallet_balance || 0), 0);
+    const totalDue = riders.reduce((acc, r) => acc + (Number(r.wallet_balance) || 0), 0);
     if (totalDue <= 0) {
       toast.info("All rider balances are currently settled. No payouts due.", "Fleet Settled");
       return;
@@ -189,7 +197,7 @@ export default function Riders() {
     return matchesSearch && matchesStatus;
   });
   
-  const totalFleetBalance = riders.reduce((acc, r) => acc + (r.wallet_balance || 0), 0);
+  const totalFleetBalance = riders.reduce((acc, r) => acc + (Number(r.wallet_balance) || 0), 0);
   const activeCount = riders.filter(r => r.account_status === 'ACTIVE').length;
 
   if (loading) return (
@@ -377,7 +385,7 @@ export default function Riders() {
                 )}
                 <button 
                   type="button"
-                  onClick={() => handleDelete(rider)} 
+                  onClick={() => setDeleteTargetRider(rider)} 
                   className="p-2 bg-rose-50 text-rose-500 rounded-lg hover:bg-rose-600 hover:text-white transition-colors cursor-pointer" 
                   title="Remove"
                 >
@@ -414,6 +422,7 @@ export default function Riders() {
       {isAddRiderOpen && (
         <AddRiderModal 
           isOpen={isAddRiderOpen}
+          zones={locations.length > 0 ? locations : DEFAULT_ZONES}
           onClose={() => setIsAddRiderOpen(false)}
           onSuccess={(newRider) => {
             setRiders(prev => [newRider, ...prev]);
@@ -460,20 +469,20 @@ export default function Riders() {
                 <div className="flex justify-between">
                   <span className="text-slate-500 font-bold uppercase">Riders with MoMo &amp; Balance</span>
                   <span className="font-black text-slate-900">
-                    {riders.filter(r => (r.wallet_balance || 0) > 0 && r.momo_number).length}
+                    {riders.filter(r => (Number(r.wallet_balance) || 0) > 0 && r.momo_number).length}
                   </span>
                 </div>
                 <div className="flex justify-between">
                   <span className="text-slate-500 font-bold uppercase">Total Payable</span>
                   <span className="font-black text-emerald-600 text-base">
-                    {Math.round(riders.filter(r => (r.wallet_balance || 0) > 0 && r.momo_number).reduce((s, r) => s + (r.wallet_balance || 0), 0)).toLocaleString()} XAF
+                    {Math.round(riders.filter(r => (Number(r.wallet_balance) || 0) > 0 && r.momo_number).reduce((s, r) => s + (Number(r.wallet_balance) || 0), 0)).toLocaleString()} XAF
                   </span>
                 </div>
-                {riders.some(r => (r.wallet_balance || 0) > 0 && !r.momo_number) && (
+                {riders.some(r => (Number(r.wallet_balance) || 0) > 0 && !r.momo_number) && (
                   <div className="flex justify-between text-amber-700">
                     <span className="font-bold uppercase">Skipped (No MoMo)</span>
                     <span className="font-black">
-                      {riders.filter(r => (r.wallet_balance || 0) > 0 && !r.momo_number).length} riders
+                      {riders.filter(r => (Number(r.wallet_balance) || 0) > 0 && !r.momo_number).length} riders
                     </span>
                   </div>
                 )}
@@ -490,7 +499,7 @@ export default function Riders() {
                 </button>
                 <button
                   type="button"
-                  disabled={processingBatch || riders.filter(r => (r.wallet_balance || 0) > 0 && r.momo_number).length === 0}
+                  disabled={processingBatch || riders.filter(r => (Number(r.wallet_balance) || 0) > 0 && r.momo_number).length === 0}
                   onClick={executeBatchPayout}
                   className="py-3 rounded-xl bg-emerald-600 hover:bg-emerald-700 text-white text-xs font-black uppercase flex items-center justify-center gap-2 cursor-pointer disabled:opacity-50"
                 >
@@ -498,6 +507,40 @@ export default function Riders() {
                   Confirm &amp; Pay
                 </button>
               </div>
+            </div>
+          </div>
+        </div>
+      )}
+
+      {/* DELETE RIDER CONFIRMATION MODAL */}
+      {deleteTargetRider && (
+        <div className="fixed inset-0 z-[100] flex items-center justify-center p-4 bg-slate-900/60 backdrop-blur-sm">
+          <div className="bg-white w-full max-w-sm rounded-3xl p-6 shadow-2xl border border-slate-100 space-y-5">
+            <div>
+              <h3 className="text-lg font-black text-slate-900 uppercase">Remove Rider?</h3>
+              <p className="text-xs text-slate-500 mt-1">
+                Delete <span className="font-bold text-slate-800">{deleteTargetRider.name}</span> from the fleet roster? This cannot be undone.
+              </p>
+            </div>
+            <div className="grid grid-cols-2 gap-3">
+              <button
+                type="button"
+                onClick={() => setDeleteTargetRider(null)}
+                className="py-3 rounded-xl bg-slate-100 text-slate-700 text-xs font-black uppercase cursor-pointer"
+              >
+                Cancel
+              </button>
+              <button
+                type="button"
+                onClick={() => {
+                  const target = deleteTargetRider;
+                  setDeleteTargetRider(null);
+                  handleDelete(target);
+                }}
+                className="py-3 rounded-xl bg-rose-600 hover:bg-rose-700 text-white text-xs font-black uppercase cursor-pointer"
+              >
+                Remove
+              </button>
             </div>
           </div>
         </div>
@@ -615,8 +658,9 @@ function RiderContractModal({ isOpen, rider, modalType, onClose, onSuccess }) {
   );
 }
 
-function AddRiderModal({ isOpen, onClose, onSuccess }) {
+function AddRiderModal({ isOpen, zones = [], onClose, onSuccess }) {
   const toast = useToast();
+  const availableZones = zones.length > 0 ? zones : DEFAULT_ZONES;
 
   const {
     register,
@@ -628,7 +672,7 @@ function AddRiderModal({ isOpen, onClose, onSuccess }) {
       name: '',
       phone: '',
       vehicle_type: 'BIKE',
-      zone: 'Douala - Akwa',
+      zone: availableZones[0]?.name || 'Douala - Akwa',
       commission_rate: 20,
     },
     mode: 'onTouched',
@@ -742,10 +786,11 @@ function AddRiderModal({ isOpen, onClose, onSuccess }) {
                 className="w-full px-4 py-3 rounded-xl border border-slate-200 text-sm font-bold text-slate-900 outline-none focus:border-indigo-600"
                 {...register('zone')}
               >
-                <option value="Douala - Akwa">Douala - Akwa</option>
-                <option value="Douala - Bonapriso">Douala - Bonapriso</option>
-                <option value="Douala - Bonamoussadi">Douala - Bonamoussadi</option>
-                <option value="Yaoundé - Bastos">Yaoundé - Bastos</option>
+                {availableZones.map((z) => (
+                  <option key={z.id || z.name} value={z.name}>
+                    {z.name}
+                  </option>
+                ))}
               </select>
               <FormError message={errors.zone?.message} />
             </div>

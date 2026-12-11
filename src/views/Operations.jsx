@@ -1,4 +1,4 @@
-import React, { useState, useEffect, useCallback } from 'react';
+import React, { useState, useEffect, useCallback, useRef } from 'react';
 import { 
   Package, Bike, MapPin, Timer, RefreshCw, 
   Radar, AlertOctagon, UserX, UserCheck
@@ -11,6 +11,7 @@ export default function Operations({ locations = [] }) {
   const toast = useToast();
   const [orders, setOrders] = useState([]);
   const [loading, setLoading] = useState(true);
+  const hasShownErrorRef = useRef(false);
 
   const fetchOperationsData = useCallback(async () => {
     try {
@@ -27,12 +28,21 @@ export default function Operations({ locations = [] }) {
               ['READY_FOR_PICKUP', 'ACCEPTED', 'RIDER_ASSIGNED'].includes(o.status)
             ));
         }
+        hasShownErrorRef.current = false;
+      } else if (!hasShownErrorRef.current) {
+        hasShownErrorRef.current = true;
+        toast.error('Could not load live operations queue.', 'Sync Failed');
       }
-      setLoading(false);
     } catch (error) {
       console.error("Sync Error:", error);
+      if (!hasShownErrorRef.current) {
+        hasShownErrorRef.current = true;
+        toast.error('Network error syncing live operations.', 'Connection Error');
+      }
+    } finally {
+      setLoading(false);
     }
-  }, []);
+  }, [toast]);
 
   // 1. SYNC DATA (Real-time Socket.IO + 5s polling fallback)
   useEffect(() => {

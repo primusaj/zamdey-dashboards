@@ -1,4 +1,4 @@
-import React, { useState, useEffect } from 'react';
+import React, { useState, useEffect, useCallback } from 'react';
 import { 
   LayoutGrid, Image as ImageIcon, Plus, Trash2, 
   Loader2, Store, Megaphone, X, AlertCircle, Sparkles, Palette 
@@ -29,8 +29,9 @@ export default function ContentManager() {
   // Modals
   const [isPromoModalOpen, setIsPromoModalOpen] = useState(false);
   const [isCatModalOpen, setIsCatModalOpen] = useState(false);
+  const [deleteTarget, setDeleteTarget] = useState(null);
 
-  const fetchData = async () => {
+  const fetchData = useCallback(async () => {
     try {
       const token = localStorage.getItem('token');
       const headers = { 'Authorization': `Bearer ${token}` };
@@ -44,14 +45,18 @@ export default function ContentManager() {
       if (promoRes.ok) setPromotions((await promoRes.json()).promotions || []);
       if (catRes.ok) setCategories((await catRes.json()).categories || []);
       if (restRes.ok) setRestaurants(await restRes.json() || []);
+      if (!promoRes.ok && !catRes.ok) {
+        toast.error('Could not load marketing banners or categories.', 'Load Error');
+      }
     } catch (e) {
       console.error(e);
+      toast.error('Network error loading marketing content.', 'Connection Error');
     } finally {
       setLoading(false);
     }
-  };
+  }, [toast]);
 
-  useEffect(() => { fetchData(); }, []);
+  useEffect(() => { fetchData(); }, [fetchData]);
 
   const handleDelete = async (type, id) => {
     const prevPromos = promotions;
@@ -162,7 +167,7 @@ export default function ContentManager() {
                     </span>
                     <button 
                       type="button"
-                      onClick={() => handleDelete('promotions', promo.id)}
+                      onClick={() => setDeleteTarget({ type: 'promotions', id: promo.id, label: promo.title })}
                       className="w-8 h-8 rounded-full bg-black/20 hover:bg-rose-500 text-white flex items-center justify-center transition-colors cursor-pointer"
                     >
                       <Trash2 size={14} />
@@ -221,7 +226,7 @@ export default function ContentManager() {
               >
                 <button 
                   type="button"
-                  onClick={() => handleDelete('categories', cat.id)} 
+                  onClick={() => setDeleteTarget({ type: 'categories', id: cat.id, label: cat.name })} 
                   className="absolute top-2 right-2 p-1.5 text-slate-400 hover:text-rose-500 opacity-0 group-hover:opacity-100 transition-opacity cursor-pointer"
                 >
                   <Trash2 size={14} />
@@ -275,6 +280,42 @@ export default function ContentManager() {
             setIsCatModalOpen(false);
           }}
         />
+      )}
+
+      {/* DELETE CONFIRMATION MODAL */}
+      {deleteTarget && (
+        <div className="fixed inset-0 z-[100] flex items-center justify-center p-4 bg-slate-900/60 backdrop-blur-sm">
+          <div className="bg-white w-full max-w-sm rounded-3xl p-6 shadow-2xl border border-slate-100 space-y-5">
+            <div>
+              <h3 className="text-lg font-black text-slate-900 uppercase">
+                Delete {deleteTarget.type === 'promotions' ? 'Banner' : 'Category'}?
+              </h3>
+              <p className="text-xs text-slate-500 mt-1">
+                Remove <span className="font-bold text-slate-800">{deleteTarget.label}</span> from live consumer feeds?
+              </p>
+            </div>
+            <div className="grid grid-cols-2 gap-3">
+              <button
+                type="button"
+                onClick={() => setDeleteTarget(null)}
+                className="py-3 rounded-xl bg-slate-100 text-slate-700 text-xs font-black uppercase cursor-pointer"
+              >
+                Cancel
+              </button>
+              <button
+                type="button"
+                onClick={() => {
+                  const target = deleteTarget;
+                  setDeleteTarget(null);
+                  handleDelete(target.type, target.id);
+                }}
+                className="py-3 rounded-xl bg-rose-600 hover:bg-rose-700 text-white text-xs font-black uppercase cursor-pointer"
+              >
+                Delete
+              </button>
+            </div>
+          </div>
+        </div>
       )}
     </div>
   );

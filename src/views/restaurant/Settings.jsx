@@ -160,15 +160,18 @@ export default function RestaurantSettings({ zones = [] }) {
           
           if (data.logo_url) setLogoPreview(formatImageUrl(data.logo_url));
           if (data.cover_image) setCoverPreview(formatImageUrl(data.cover_image));
+        } else {
+          toast.error('Could not load storefront profile settings.', 'Load Error');
         }
       } catch (error) {
         console.error("Settings sync failed:", error);
+        toast.error('Network error loading storefront settings.', 'Connection Error');
       } finally {
         setLoading(false);
       }
     };
     fetchProfile();
-  }, [reset, zones]);
+  }, [reset, toast, zones]);
 
   // Handle Local File Selection & Preview Generation
   const handleImageChange = (e, type) => {

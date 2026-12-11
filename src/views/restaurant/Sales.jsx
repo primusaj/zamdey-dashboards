@@ -16,15 +16,44 @@ import { useToast } from '../../context/ToastContext';
 import { FormError, FormLabel } from '../../components/FormField';
 import { API_URL, BASE_URL } from '../../config';
 
+const SALES_STAT_COLORS = {
+  emerald: {
+    watermark: 'text-emerald-600',
+    badge: 'bg-emerald-50 text-emerald-600 group-hover:bg-emerald-100',
+  },
+  indigo: {
+    watermark: 'text-indigo-600',
+    badge: 'bg-indigo-50 text-indigo-600 group-hover:bg-indigo-100',
+  },
+  amber: {
+    watermark: 'text-amber-600',
+    badge: 'bg-amber-50 text-amber-600 group-hover:bg-amber-100',
+  },
+  rose: {
+    watermark: 'text-rose-600',
+    badge: 'bg-rose-50 text-rose-600 group-hover:bg-rose-100',
+  },
+  blue: {
+    watermark: 'text-blue-600',
+    badge: 'bg-blue-50 text-blue-600 group-hover:bg-blue-100',
+  },
+  slate: {
+    watermark: 'text-slate-600',
+    badge: 'bg-slate-50 text-slate-600 group-hover:bg-slate-100',
+  },
+};
+
 // --- COMPONENTS ---
-const StatCard = ({ label, value, sub, icon: Icon, color = 'slate', trend }) => (
+const StatCard = ({ label, value, sub, icon: Icon, color = 'slate', trend }) => {
+  const styles = SALES_STAT_COLORS[color] || SALES_STAT_COLORS.slate;
+  return (
   <div className="bg-white p-6 rounded-[32px] border border-slate-100 shadow-sm transition-all duration-300 hover:shadow-xl hover:-translate-y-1 group relative overflow-hidden flex flex-col justify-between h-full">
-    <div className={`absolute top-0 right-0 p-8 opacity-[0.03] -rotate-12 transform scale-150 text-${color}-600 group-hover:scale-[1.8] group-hover:opacity-10 transition-all duration-700 pointer-events-none`}>
+    <div className={`absolute top-0 right-0 p-8 opacity-[0.03] -rotate-12 transform scale-150 ${styles.watermark} group-hover:scale-[1.8] group-hover:opacity-10 transition-all duration-700 pointer-events-none`}>
       <Icon size={100} />
     </div>
 
     <div className="relative z-10 flex justify-between items-start mb-4">
-      <div className={`p-3.5 bg-${color}-50 rounded-2xl text-${color}-600 group-hover:bg-${color}-100 transition-colors shadow-sm`}>
+      <div className={`p-3.5 rounded-2xl ${styles.badge} transition-colors shadow-sm`}>
         <Icon size={24} strokeWidth={2.5} />
       </div>
       {trend && (
@@ -44,7 +73,8 @@ const StatCard = ({ label, value, sub, icon: Icon, color = 'slate', trend }) => 
       )}
     </div>
   </div>
-);
+  );
+};
 
 const CustomTooltip = ({ active, payload, label }) => {
   if (active && payload && payload.length) {

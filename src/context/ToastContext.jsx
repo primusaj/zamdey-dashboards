@@ -131,10 +131,10 @@ export const useToast = () => {
   if (!context) {
     // Graceful fallback if invoked outside provider
     return {
-      success: (msg) => console.log('Toast success:', msg),
+      success: () => {},
       error: (msg) => console.error('Toast error:', msg),
       warning: (msg) => console.warn('Toast warning:', msg),
-      info: (msg) => console.info('Toast info:', msg),
+      info: () => {},
       dismiss: () => {},
     };
   }

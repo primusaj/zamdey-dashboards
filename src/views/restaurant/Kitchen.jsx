@@ -12,6 +12,7 @@ export default function Kitchen({ restaurantName }) {
 
   const socketRef = useRef(null);
   const profileRef = useRef(null);
+  const hasShownErrorRef = useRef(false);
 
   const joinVendorRooms = useCallback((socket, prof) => {
     if (!socket || !prof) return;
@@ -51,15 +52,23 @@ export default function Kitchen({ restaurantName }) {
             joinVendorRooms(socketRef.current, dashData.profile);
           }
         }
+        hasShownErrorRef.current = false;
         return dashData?.profile || null;
+      } else if (!hasShownErrorRef.current) {
+        hasShownErrorRef.current = true;
+        toast.error('Could not sync live kitchen orders.', 'Sync Failed');
       }
     } catch (error) {
       console.error('Kitchen Sync Error:', error);
+      if (!hasShownErrorRef.current) {
+        hasShownErrorRef.current = true;
+        toast.error('Network error syncing kitchen orders.', 'Connection Error');
+      }
     } finally {
       setLoading(false);
     }
     return null;
-  }, [joinVendorRooms]);
+  }, [joinVendorRooms, toast]);
 
   // Socket.IO + 5s polling fallback
   useEffect(() => {

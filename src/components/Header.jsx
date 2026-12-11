@@ -4,7 +4,7 @@ import {
   User, Store, Bike, CreditCard, X, Menu, Phone, MessageCircle 
 } from 'lucide-react';
 import { io } from 'socket.io-client';
-import { API_URL, BASE_URL, getWhatsAppHref } from '../config';
+import { API_URL, BASE_URL, broadcastPlatformSettings, getWhatsAppHref } from '../config';
 
 // 🎧 GLOBAL LOUD AUDIO ENGINE (No MP3 files needed!)
 let globalAudioCtx = null;
@@ -27,12 +27,11 @@ const initGlobalAudio = () => {
     osc.stop(globalAudioCtx.currentTime + 0.01);
 
     isAudioUnlocked = true;
-    console.log("🔊 Loud Audio Engine Unlocked");
     
     window.removeEventListener('click', initGlobalAudio, true);
     window.removeEventListener('keydown', initGlobalAudio, true);
-  } catch (e) {
-    console.error("Audio unlock failed:", e);
+  } catch {
+    // Audio unlock skipped
   }
 };
 
@@ -91,8 +90,8 @@ export default function Header({ activeView, userRole, identity, onLogout, platf
       osc2.start();
       osc1.stop(globalAudioCtx.currentTime + 0.6);
       osc2.stop(globalAudioCtx.currentTime + 0.6);
-    } catch (e) {
-      console.log("Audio playback blocked:", e);
+    } catch {
+      // Audio playback blocked prior to user interaction
     }
   };
 
@@ -124,8 +123,8 @@ export default function Header({ activeView, userRole, identity, onLogout, platf
         if (res.ok) {
           const data = await res.json();
           if (data.success) {
-            setNotifications(data.notifications);
-            setUnreadCount(data.unreadCount);
+            setNotifications(Array.isArray(data.notifications) ? data.notifications : []);
+            setUnreadCount(Number(data.unreadCount) || 0);
           }
         }
       } catch (error) {
@@ -136,7 +135,7 @@ export default function Header({ activeView, userRole, identity, onLogout, platf
     fetchNotifications();
   }, []);
 
-  // 📡 REAL-TIME SOCKET LISTENER FOR NOTIFICATIONS
+  // 📡 REAL-TIME SOCKET LISTENER FOR NOTIFICATIONS & GLOBAL SETTINGS
   useEffect(() => {
     const token = localStorage.getItem('token');
     let user = null;
@@ -158,11 +157,15 @@ export default function Header({ activeView, userRole, identity, onLogout, platf
         socketRef.current = socket;
 
         const joinRooms = () => {
-          let dbRole = userRole;
-          if (userRole === 'vendor') dbRole = 'restaurant';
-          socket.emit('join_profile_room', { role: dbRole, profileId: user.id });
+          const normalizedRole = userRole === 'vendor' ? 'RESTAURANT' : String(userRole || '').toUpperCase();
+          const lowerRole = userRole === 'vendor' ? 'restaurant' : String(userRole || '').toLowerCase();
+          socket.emit('join_profile_room', { role: normalizedRole, profileId: user.id });
+          if (lowerRole !== normalizedRole) {
+            socket.emit('join_profile_room', { role: lowerRole, profileId: user.id });
+          }
 
           if (userRole === 'vendor' && user.profile_id) {
+            socket.emit('join_profile_room', { role: 'RESTAURANT', profileId: user.profile_id });
             socket.emit('join_profile_room', { role: 'restaurant', profileId: user.profile_id });
             socket.emit('join_vendor_room', user.profile_id);
           }
@@ -173,7 +176,6 @@ export default function Header({ activeView, userRole, identity, onLogout, platf
 
         // 🎧 Listen for standard notifications
         socket.on('new_notification', (newNotif) => {
-            console.log("🔔 Socket: New Notification Received!");
             setNotifications(prev => [newNotif, ...prev]);
             setUnreadCount(prev => prev + 1);
             playLoudAlarm();
@@ -181,14 +183,12 @@ export default function Header({ activeView, userRole, identity, onLogout, platf
 
         // 🎧 Listen for explicit Kitchen Wake Up calls (from PawaPay)
         socket.on('kitchen_wake_up', (data) => {
-            console.log("🚨 Socket: KITCHEN WAKE UP!", data);
             playLoudAlarm();
             
-            // Add a visual notification if the backend didn't save one automatically
             const wakeupNotif = {
-                id: Math.random().toString(),
+                id: `local-${Date.now()}-${Math.random().toString(36).slice(2, 6)}`,
                 title: "🚨 NEW PAID ORDER!",
-                body: data.message || "Review and Accept immediately.",
+                body: data?.message || "Review and Accept immediately.",
                 created_at: new Date().toISOString(),
                 is_read: false
             };
@@ -199,6 +199,11 @@ export default function Header({ activeView, userRole, identity, onLogout, platf
         // 🎧 Listen for Zone Broadcasts (Admin/Rider overlapping)
         socket.on('order_broadcast', () => {
             playLoudAlarm();
+        });
+
+        // 🎧 Listen for Admin support settings broadcasts if emitted by backend
+        socket.on('platform_settings_updated', (updated) => {
+            broadcastPlatformSettings(updated);
         });
     }
 
@@ -211,13 +216,16 @@ export default function Header({ activeView, userRole, identity, onLogout, platf
   const handleMarkAsRead = async (id) => {
     setNotifications(prev => prev.map(n => n.id === id ? { ...n, is_read: true } : n));
     setUnreadCount(prev => Math.max(0, prev - 1));
+    if (String(id).startsWith('local-')) return;
     try {
       const token = localStorage.getItem('token');
       await fetch(`${API_URL}/notifications/${id}/read`, {
         method: 'PATCH',
         headers: { 'Authorization': `Bearer ${token}` }
       });
-    } catch (error) { console.error("Failed to mark as read"); }
+    } catch {
+      // Ignore read-sync error
+    }
   };
 
   const handleMarkAllAsRead = async () => {
@@ -359,7 +367,7 @@ export default function Header({ activeView, userRole, identity, onLogout, platf
 
             {/* Mobile Icon Badge */}
             <div className={`sm:hidden w-7 h-7 rounded-lg flex items-center justify-center text-xs font-black ${badge.bg} ${badge.text}`}>
-              {identity.charAt(0).toUpperCase()}
+              {(identity || 'U').charAt(0).toUpperCase()}
             </div>
             
             {/* Chevron Toggles State */}

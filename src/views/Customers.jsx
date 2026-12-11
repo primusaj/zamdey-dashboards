@@ -22,15 +22,18 @@ export default function Customers() {
         if (res.ok) {
           const data = await res.json();
           if (Array.isArray(data)) setCustomers(data);
+        } else {
+          toast.error('Could not load customer directory.', 'Load Error');
         }
       } catch (error) {
         console.warn("Customer fetch warning:", error);
+        toast.error('Network error loading customers.', 'Connection Error');
       } finally {
         setLoading(false);
       }
     };
     fetchCustomers();
-  }, []);
+  }, [toast]);
 
   // 🔍 FILTERING
   const filteredCustomers = customers.filter(c =>
@@ -91,7 +94,7 @@ export default function Customers() {
                 </td>
                 <td className="px-4 sm:px-6 py-4 sm:py-5 whitespace-nowrap">
                   <div className="flex items-center gap-2">
-                    <span className="font-black text-slate-900">{(customer.ltv || 0).toLocaleString()} XAF</span>
+                    <span className="font-black text-slate-900">{(Number(customer.ltv) || 0).toLocaleString()} XAF</span>
                     <span className="text-[9px] font-black text-indigo-600 bg-indigo-50 px-1.5 rounded uppercase">
                        {customer.orders || 0} Orders
                     </span>
@@ -134,7 +137,9 @@ export default function Customers() {
       </div>
 
       {/* 📜 ORDER HISTORY MODAL */}
-      {selectedCustomer && (
+      {selectedCustomer && (() => {
+        const history = Array.isArray(selectedCustomer.history) ? selectedCustomer.history : [];
+        return (
         <div className="fixed inset-0 z-[100] flex items-center justify-center bg-slate-900/40 backdrop-blur-[2px] p-4">
           <div className="bg-white w-full max-w-md border border-slate-200 shadow-2xl p-8 animate-in zoom-in-95 relative rounded-2xl">
             <button onClick={() => setSelectedCustomer(null)} className="absolute top-6 right-6 text-slate-400 hover:text-slate-900 transition-colors">
@@ -142,29 +147,29 @@ export default function Customers() {
             </button>
             
             <div className="mb-8">
-              <h3 className="text-xl font-black text-slate-900 uppercase tracking-tight">{selectedCustomer.name}</h3>
+              <h3 className="text-xl font-black text-slate-900 uppercase tracking-tight">{selectedCustomer.name || 'Customer'}</h3>
               <p className="text-[9px] font-bold text-slate-400 uppercase tracking-widest">Transaction Audit</p>
             </div>
             
             <div className="space-y-3 max-h-[300px] overflow-y-auto pr-2">
-              {selectedCustomer.history.length === 0 ? (
+              {history.length === 0 ? (
                 <p className="text-xs font-bold text-slate-400 text-center py-4 uppercase">No previous orders</p>
               ) : (
-                selectedCustomer.history.map((order, idx) => (
-                  <div key={idx} className="flex justify-between items-center p-4 bg-slate-50 border border-slate-100 rounded-lg">
+                history.map((order, idx) => (
+                  <div key={order?.id ?? idx} className="flex justify-between items-center p-4 bg-slate-50 border border-slate-100 rounded-lg">
                     <div className="flex items-center gap-3">
                       <div className="p-2 bg-white text-indigo-600 rounded shadow-sm">
                         <ShoppingBag size={16} />
                       </div>
                       <div>
-                        <p className="font-black text-slate-900 text-xs">#{order.id.slice(-6)}</p>
-                        <p className="text-[9px] font-bold text-slate-400 uppercase">{order.date}</p>
+                        <p className="font-black text-slate-900 text-xs">#{String(order?.id ?? idx).slice(-6)}</p>
+                        <p className="text-[9px] font-bold text-slate-400 uppercase">{order?.date || 'N/A'}</p>
                       </div>
                     </div>
                     <div className="text-right">
-                      <p className="font-black text-slate-900 text-xs">{order.total}</p>
-                      <p className={`text-[8px] font-black uppercase ${order.status === 'DELIVERED' || order.status === 'PAID' ? 'text-emerald-600' : 'text-rose-600'}`}>
-                        {order.status}
+                      <p className="font-black text-slate-900 text-xs">{order?.total ?? '0 XAF'}</p>
+                      <p className={`text-[8px] font-black uppercase ${order?.status === 'DELIVERED' || order?.status === 'PAID' ? 'text-emerald-600' : 'text-rose-600'}`}>
+                        {order?.status || 'UNKNOWN'}
                       </p>
                     </div>
                   </div>
@@ -173,7 +178,8 @@ export default function Customers() {
             </div>
           </div>
         </div>
-      )}
+        );
+      })()}
     </div>
   );
 }

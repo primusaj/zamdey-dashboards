@@ -162,6 +162,7 @@ export default function RestaurantDashboard({ restaurantName }) {
 
   const socketRef = useRef(null);
   const profileRef = useRef(null);
+  const hasShownErrorRef = useRef(false);
 
   const joinVendorRooms = useCallback((socket, prof) => {
     if (!socket || !prof) return;
@@ -209,16 +210,24 @@ export default function RestaurantDashboard({ restaurantName }) {
           const statsData = await statsRes.json();
           setStats(statsData);
         }
+        hasShownErrorRef.current = false;
         
         return dashData.profile;
+      } else if (!hasShownErrorRef.current) {
+        hasShownErrorRef.current = true;
+        toast.error('Could not load restaurant kitchen overview.', 'Sync Failed');
       }
     } catch (error) {
       console.error('Dashboard Fetch Error:', error);
+      if (!hasShownErrorRef.current) {
+        hasShownErrorRef.current = true;
+        toast.error('Network error syncing dashboard.', 'Connection Error');
+      }
     } finally {
       setLoading(false);
     }
     return null;
-  }, [joinVendorRooms]);
+  }, [joinVendorRooms, toast]);
 
   useEffect(() => {
     let mounted = true;
@@ -239,12 +248,6 @@ export default function RestaurantDashboard({ restaurantName }) {
     };
 
     const handleWakeUp = () => {
-      try {
-        const audio = new Audio('/notification.mp3');
-        audio.play().catch(() => {});
-      } catch {
-        // Ignore audio errors
-      }
       refresh();
     };
 

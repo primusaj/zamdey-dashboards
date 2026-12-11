@@ -11,6 +11,7 @@ export default function Zones({ locations = [], setLocations }) {
   const toast = useToast();
   const [isModalOpen, setIsModalOpen] = useState(false);
   const [loading, setLoading] = useState(false);
+  const [deleteTarget, setDeleteTarget] = useState(null);
 
   const {
     register,
@@ -93,7 +94,14 @@ export default function Zones({ locations = [], setLocations }) {
   };
 
   // 🗑️ 3. DELETE ZONE
-  const deleteZone = async (id, zoneName) => {
+  const deleteZone = async (zone) => {
+    const { id, name: zoneName, _isFallback } = zone;
+    if (_isFallback || String(id).startsWith('zone-')) {
+      setLocations(prev => prev.filter(l => l.id !== id));
+      toast.info(`Default placeholder zone "${zoneName}" hidden locally.`, 'Zone Removed');
+      return;
+    }
+
     const prevLocations = [...locations];
     setLocations(prev => prev.filter(l => l.id !== id));
 
@@ -190,7 +198,7 @@ export default function Zones({ locations = [], setLocations }) {
             {/* Actions */}
             <div className="px-4 sm:px-5 py-3 bg-slate-50/50 border-t border-slate-50 flex justify-end">
               <button 
-                onClick={() => deleteZone(zone.id, zone.name)}
+                onClick={() => setDeleteTarget(zone)}
                 className="text-slate-400 hover:text-rose-600 transition-colors p-2 rounded-lg hover:bg-white cursor-pointer"
                 title="Decommission Zone"
               >
@@ -293,6 +301,40 @@ export default function Zones({ locations = [], setLocations }) {
                 {loading ? <Loader2 className="animate-spin" size={16} /> : 'Deploy Zone'}
               </button>
             </form>
+          </div>
+        </div>
+      )}
+
+      {/* DELETE CONFIRMATION MODAL */}
+      {deleteTarget && (
+        <div className="fixed inset-0 z-[100] flex items-center justify-center p-4 bg-slate-900/60 backdrop-blur-sm">
+          <div className="bg-white w-full max-w-sm rounded-3xl p-6 shadow-2xl border border-slate-100 space-y-5">
+            <div>
+              <h3 className="text-lg font-black text-slate-900 uppercase">Decommission Zone?</h3>
+              <p className="text-xs text-slate-500 mt-1">
+                Remove delivery zone <span className="font-bold text-slate-800">{deleteTarget.name}</span>?
+              </p>
+            </div>
+            <div className="grid grid-cols-2 gap-3">
+              <button
+                type="button"
+                onClick={() => setDeleteTarget(null)}
+                className="py-3 rounded-xl bg-slate-100 text-slate-700 text-xs font-black uppercase cursor-pointer"
+              >
+                Cancel
+              </button>
+              <button
+                type="button"
+                onClick={() => {
+                  const target = deleteTarget;
+                  setDeleteTarget(null);
+                  deleteZone(target);
+                }}
+                className="py-3 rounded-xl bg-rose-600 hover:bg-rose-700 text-white text-xs font-black uppercase cursor-pointer"
+              >
+                Remove
+              </button>
+            </div>
           </div>
         </div>
       )}

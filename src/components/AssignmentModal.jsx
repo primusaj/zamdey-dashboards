@@ -19,7 +19,7 @@ export default function AssignmentModal({ isOpen, onClose, orderId, riders, onSe
             <div key={rider.id} className="flex items-center justify-between p-3 sm:p-4 rounded-xl sm:rounded-2xl border border-slate-100 mb-2 gap-2">
               <div className="flex items-center gap-3 sm:gap-4 min-w-0">
                 <div className="w-9 h-9 sm:w-10 sm:h-10 rounded-full bg-indigo-100 text-indigo-700 flex items-center justify-center font-bold shrink-0">
-                  {rider.name.charAt(0)}
+                  {(rider.name || 'R').charAt(0).toUpperCase()}
                 </div>
                 <p className="font-extrabold text-sm sm:text-base text-slate-900 truncate">{rider.name}</p>
               </div>

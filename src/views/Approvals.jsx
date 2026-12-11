@@ -1,4 +1,4 @@
-import React, { useState, useEffect } from 'react';
+import React, { useState, useEffect, useCallback } from 'react';
 import { 
   Shield, CheckCircle, FileText, User, 
   MapPin, Phone, Loader2, ChefHat, Bike, Wallet, Maximize2, X, FileCheck
@@ -89,7 +89,7 @@ const ApplicantCard = ({ app, type, zones, onApprove, onReject, processingId, op
         <div className={`w-14 h-14 sm:w-16 sm:h-16 rounded-[20px] flex items-center justify-center text-xl sm:text-2xl font-black shadow-sm shrink-0 ${
             type === 'RESTAURANT' ? 'bg-orange-100 text-orange-600' : 'bg-blue-100 text-blue-600'
         }`}>
-            {app.name.charAt(0)}
+            {(app.name || 'P').charAt(0).toUpperCase()}
         </div>
         <div className="flex-1 min-w-0">
           <h3 className="font-black text-base sm:text-lg text-slate-900 truncate">{app.name}</h3>
@@ -203,7 +203,7 @@ export default function Approvals() {
   const [processingId, setProcessingId] = useState(null);
   const [lightboxUrl, setLightboxUrl] = useState(null); // Lightbox State
 
-  const fetchData = async () => {
+  const fetchData = useCallback(async () => {
     try {
       const token = localStorage.getItem('token');
       const [resApps, safeZones] = await Promise.all([
@@ -211,16 +211,24 @@ export default function Approvals() {
         fetchSafeZones().catch(() => DEFAULT_ZONES)
       ]);
 
-      if (resApps && resApps.ok) setData(await resApps.json());
+      if (resApps && resApps.ok) {
+        const json = await resApps.json();
+        setData({
+          restaurants: Array.isArray(json?.restaurants) ? json.restaurants : [],
+          riders: Array.isArray(json?.riders) ? json.riders : [],
+        });
+      } else {
+        toast.error('Could not load pending partner applications.', 'Sync Failed');
+      }
       if (safeZones && safeZones.length > 0) setZones(safeZones);
     } catch {
-      // Graceful sync fallback
+      toast.error('Network error loading partner applications.', 'Connection Error');
     } finally {
       setLoading(false);
     }
-  };
+  }, [toast]);
 
-  useEffect(() => { fetchData(); }, []);
+  useEffect(() => { fetchData(); }, [fetchData]);
 
   const handleReject = async (id, type) => {
     performAction(id, type, 'REJECT');

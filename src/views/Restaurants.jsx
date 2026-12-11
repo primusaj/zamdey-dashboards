@@ -1,4 +1,4 @@
-import React, { useState, useEffect } from 'react';
+import React, { useState, useEffect, useCallback } from 'react';
 import { 
   Search, MapPin, Phone, 
   Store, Power, Edit2, Check, X, Loader2, ShieldAlert, Trash2, PowerOff, Plus
@@ -23,9 +23,10 @@ export default function Restaurants({ locations = [] }) {
   const [editValue, setEditValue] = useState('');
   const [isSaving, setIsSaving] = useState(false);
   const [isOnboardModalOpen, setIsOnboardModalOpen] = useState(false);
+  const [deleteTarget, setDeleteTarget] = useState(null);
 
   // 🔄 FETCH
-  const fetchRestaurants = async () => {
+  const fetchRestaurants = useCallback(async () => {
     try {
       const token = localStorage.getItem('token');
       const res = await fetch(`${API_URL}/admin/restaurants`, {
@@ -33,23 +34,26 @@ export default function Restaurants({ locations = [] }) {
       });
       if (res.ok) {
         const data = await res.json();
-        setRestaurants(data);
+        setRestaurants(Array.isArray(data) ? data : []);
+      } else {
+        toast.error('Could not load restaurant partners.', 'Sync Failed');
       }
     } catch (error) {
       console.error("Fetch Error:", error);
+      toast.error('Network error loading restaurant partners.', 'Connection Error');
     } finally {
       setLoading(false);
     }
-  };
+  }, [toast]);
 
   useEffect(() => {
     fetchRestaurants();
-  }, []);
+  }, [fetchRestaurants]);
 
   // ✏️ COMMISSION EDIT
   const handleStartEdit = (r) => {
     setEditingId(r.id);
-    setEditValue(r.commission_rate?.toString() || '20');
+    setEditValue((r.food_commission_rate ?? r.commission_rate ?? 20).toString());
   };
 
   const handleSaveEdit = async (id) => {
@@ -75,7 +79,7 @@ export default function Restaurants({ locations = [] }) {
         return;
       }
 
-      setRestaurants(prev => prev.map(r => r.id === id ? { ...r, commission_rate: rate } : r));
+      setRestaurants(prev => prev.map(r => r.id === id ? { ...r, commission_rate: rate, food_commission_rate: rate } : r));
       setEditingId(null);
       toast.success(`Commission rate updated to ${rate}%.`, "Commission Saved");
     } catch {
@@ -102,7 +106,7 @@ export default function Restaurants({ locations = [] }) {
         : {
             profile_id: restaurant.id,
             type: 'RESTAURANT',
-            commission_rate: restaurant.commission_rate ?? 20,
+            commission_rate: restaurant.food_commission_rate ?? restaurant.commission_rate ?? 20,
             zone_id: restaurant.zone_id,
           };
 
@@ -293,7 +297,7 @@ export default function Restaurants({ locations = [] }) {
                            </button>
                         </div>
                      ) : (
-                        <p className="text-lg font-black text-indigo-700">{restaurant.commission_rate ?? 20}%</p>
+                        <p className="text-lg font-black text-indigo-700">{restaurant.food_commission_rate ?? restaurant.commission_rate ?? 20}%</p>
                      )}
                   </div>
 
@@ -323,7 +327,7 @@ export default function Restaurants({ locations = [] }) {
 
                   <button 
                     type="button"
-                    onClick={() => handleDelete(restaurant.id, restaurant.name || restaurant.restaurant_name)} 
+                    onClick={() => setDeleteTarget({ id: restaurant.id, name: restaurant.name || restaurant.restaurant_name || 'Vendor' })} 
                     className="p-2.5 text-slate-400 hover:text-rose-500 hover:bg-rose-50 rounded-xl transition-colors cursor-pointer"
                     title="Delete Vendor"
                   >
@@ -345,6 +349,40 @@ export default function Restaurants({ locations = [] }) {
             setIsOnboardModalOpen(false);
           }}
         />
+      )}
+
+      {/* DELETE CONFIRMATION MODAL */}
+      {deleteTarget && (
+        <div className="fixed inset-0 z-[100] flex items-center justify-center p-4 bg-slate-900/60 backdrop-blur-sm">
+          <div className="bg-white w-full max-w-sm rounded-3xl p-6 shadow-2xl border border-slate-100 space-y-5">
+            <div>
+              <h3 className="text-lg font-black text-slate-900 uppercase">Delete Vendor?</h3>
+              <p className="text-xs text-slate-500 mt-1">
+                Remove <span className="font-bold text-slate-800">{deleteTarget.name}</span> from the platform database? This cannot be undone.
+              </p>
+            </div>
+            <div className="grid grid-cols-2 gap-3">
+              <button
+                type="button"
+                onClick={() => setDeleteTarget(null)}
+                className="py-3 rounded-xl bg-slate-100 text-slate-700 text-xs font-black uppercase cursor-pointer"
+              >
+                Cancel
+              </button>
+              <button
+                type="button"
+                onClick={() => {
+                  const target = deleteTarget;
+                  setDeleteTarget(null);
+                  handleDelete(target.id, target.name);
+                }}
+                className="py-3 rounded-xl bg-rose-600 hover:bg-rose-700 text-white text-xs font-black uppercase cursor-pointer"
+              >
+                Delete
+              </button>
+            </div>
+          </div>
+        </div>
       )}
     </div>
   );

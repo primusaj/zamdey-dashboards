@@ -1,4 +1,4 @@
-import React, { useState, useEffect, useRef } from 'react';
+import React, { useState, useEffect, useRef, useCallback } from 'react';
 import { useForm } from 'react-hook-form';
 import { zodResolver } from '@hookform/resolvers/zod';
 import { 
@@ -50,7 +50,7 @@ export default function Inventory() {
   };
 
   // 🔄 1. SYNC: Fetch Vendor's Own Menu
-  const fetchMenu = async () => {
+  const fetchMenu = useCallback(async () => {
     try {
       const token = localStorage.getItem('token');
       if (!token) {
@@ -67,17 +67,20 @@ export default function Inventory() {
         if (Array.isArray(data)) {
           setMenu(data);
         }
+      } else {
+        toast.error('Could not load restaurant menu.', 'Load Error');
       }
     } catch (error) {
       console.error('Menu fetch error:', error);
+      toast.error('Network error loading restaurant menu.', 'Connection Error');
     } finally {
       setLoading(false);
     }
-  };
+  }, [toast]);
 
   useEffect(() => { 
     fetchMenu(); 
-  }, []);
+  }, [fetchMenu]);
 
   const openForCreate = () => {
     setActiveItem(null);
@@ -204,8 +207,13 @@ export default function Inventory() {
 
       const resJson = await response.json().catch(() => ({}));
       if (response.ok) {
+        const savedItem = resJson?.item || resJson?.menuItem || resJson?.data || resJson;
+        const normalizedItem = {
+          ...optimisticItem,
+          ...(savedItem && typeof savedItem === 'object' ? savedItem : {}),
+        };
         setMenu(currentMenu => currentMenu.map(item =>
-          (item.id === tempId || item.id === activeItem?.id) ? resJson : item
+          (item.id === tempId || item.id === activeItem?.id) ? normalizedItem : item
         ));
         closePanel();
         toast.success(`"${payload.name}" updated in your live catalog.`, 'Menu Updated');
