@@ -13,6 +13,8 @@ import {
   Calendar,
   AlertCircle,
   UserPlus,
+  UserCheck,
+  MapPin,
 } from 'lucide-react';
 import { io } from 'socket.io-client';
 import { API_URL, BASE_URL } from '../config';
@@ -27,6 +29,42 @@ function extractArray(payload, keys = []) {
     if (Array.isArray(payload[key])) return payload[key];
   }
   return [];
+}
+
+function isGuestOrderRecord(order) {
+  if (!order || typeof order !== 'object') return false;
+  if (order.is_guest === true || String(order.order_type || '').toUpperCase() === 'GUEST') {
+    return true;
+  }
+  const hasRegisteredUser = Boolean(
+    order.customer_id ||
+      order.user_id ||
+      order.customer?.id ||
+      order.customer?.user_id ||
+      order.customer?.user?.id ||
+      order.user?.id
+  );
+  if (!hasRegisteredUser) return true;
+  return Boolean((order.guest_name || order.guest_phone) && !order.customer_id && !order.user_id);
+}
+
+function normalizeOrderEntry(order, idx) {
+  return {
+    id: order?.id || order?._id || `ord-${idx}`,
+    ticket_number:
+      order?.ticket_number ||
+      (order?.id ? String(order.id).slice(-6).toUpperCase() : String(idx + 1)),
+    status: String(order?.status || 'PENDING').toUpperCase(),
+    total_amount: Number(order?.total_amount ?? order?.total ?? 0) || 0,
+    restaurant_name:
+      order?.restaurant?.restaurant_name ||
+      order?.restaurant?.name ||
+      order?.restaurant_name ||
+      'Restaurant',
+    delivery_address: order?.delivery_address || order?.address || '',
+    created_at: order?.created_at || order?.createdAt || null,
+    is_guest: isGuestOrderRecord(order),
+  };
 }
 
 function normalizeCustomerRecord(raw, idx) {
@@ -51,7 +89,8 @@ function normalizeCustomerRecord(raw, idx) {
     0
   );
 
-  const ltv = Number(raw?.ltv ?? raw?.total_spent ?? raw?.totalSpent ?? computedLtvFromHistory) || 0;
+  const ltv =
+    Number(raw?.ltv ?? raw?.total_spent ?? raw?.totalSpent ?? computedLtvFromHistory) || 0;
 
   const createdAt =
     raw?.created_at ||
@@ -76,6 +115,7 @@ function normalizeCustomerRecord(raw, idx) {
 
   return {
     id: raw?.id || raw?._id || userObj?.id || `cust-${idx}`,
+    isGuest: false,
     name:
       raw?.full_name ||
       raw?.name ||
@@ -91,15 +131,16 @@ function normalizeCustomerRecord(raw, idx) {
     ltv,
     status: normalizedStatus,
     created_at: createdAt,
-    history: rawOrdersArr,
+    latest_address: '',
+    history: rawOrdersArr.map((o, i) => normalizeOrderEntry(o, i)),
   };
 }
 
-function isWithinLast7Days(dateStr) {
+function isWithinLast7Days(dateStr, nowMs) {
   if (!dateStr) return false;
   const ts = new Date(dateStr).getTime();
   if (Number.isNaN(ts)) return false;
-  return Date.now() - ts <= SEVEN_DAYS_MS;
+  return nowMs - ts <= SEVEN_DAYS_MS;
 }
 
 function formatJoinedDate(dateStr) {
@@ -112,10 +153,12 @@ function formatJoinedDate(dateStr) {
 export default function Customers() {
   const toast = useToast();
   const [searchTerm, setSearchTerm] = useState('');
-  const [segment, setSegment] = useState('All'); // 'All' | 'New' | 'WithOrders' | 'NoOrders'
+  const [segment, setSegment] = useState('All'); // 'All' | 'New' | 'Guests' | 'WithOrders' | 'NoOrders'
   const [sortBy, setSortBy] = useState('newest'); // 'newest' | 'ltv' | 'orders'
   const [selectedCustomer, setSelectedCustomer] = useState(null);
   const [customers, setCustomers] = useState([]);
+  const [guestProfiles, setGuestProfiles] = useState([]);
+  const [referenceNow, setReferenceNow] = useState(() => Date.now());
   const [loading, setLoading] = useState(true);
   const [refreshing, setRefreshing] = useState(false);
   const [loadError, setLoadError] = useState('');
@@ -133,14 +176,15 @@ export default function Customers() {
         }
         const headers = { Authorization: `Bearer ${token}` };
 
-        // Query /admin/customers alongside /admin/users endpoints so newly created accounts
-        // with 0 orders are always captured even if /admin/customers only summarizes ordering users.
-        const [custRes, usersRoleRes, usersRes] = await Promise.all([
+        // Query customer endpoints + /admin/orders so both zero-order signups and
+        // unauthenticated guest checkout orders are tracked in real time.
+        const [custRes, usersRoleRes, usersRes, ordersRes] = await Promise.all([
           fetch(`${API_URL}/admin/customers`, { headers, cache: 'no-store' }).catch(() => null),
           fetch(`${API_URL}/admin/users?role=CUSTOMER`, { headers, cache: 'no-store' }).catch(
             () => null
           ),
           fetch(`${API_URL}/admin/users`, { headers, cache: 'no-store' }).catch(() => null),
+          fetch(`${API_URL}/admin/orders`, { headers, cache: 'no-store' }).catch(() => null),
         ]);
 
         const mergedMap = new Map();
@@ -203,8 +247,86 @@ export default function Customers() {
           usersList.forEach((u) => upsertCustomer(u, true));
         }
 
+        // Aggregate guest checkout orders from /admin/orders (grouped by phone/email/order id)
+        const guestMap = new Map();
+        if (ordersRes && ordersRes.ok) {
+          anySuccess = true;
+          const ordersJson = await ordersRes.json().catch(() => []);
+          const ordersList = extractArray(ordersJson, ['orders', 'data', 'items']);
+
+          ordersList.forEach((rawOrder, idx) => {
+            if (!isGuestOrderRecord(rawOrder)) return;
+            const entry = normalizeOrderEntry(rawOrder, idx);
+            const guestName =
+              rawOrder?.guest_name ||
+              rawOrder?.customer_name ||
+              rawOrder?.customer?.name ||
+              'Guest Customer';
+            const guestPhone =
+              rawOrder?.guest_phone ||
+              rawOrder?.customer_phone ||
+              rawOrder?.phone ||
+              '';
+            const guestEmail =
+              rawOrder?.guest_email || rawOrder?.customer_email || '';
+
+            const normalizedPhone = guestPhone.replace(/\s+/g, '').trim();
+            const groupKey = normalizedPhone
+              ? `guest-phone-${normalizedPhone}`
+              : guestEmail
+                ? `guest-email-${guestEmail.toLowerCase()}`
+                : `guest-order-${entry.id}`;
+
+            const existingGuest = guestMap.get(groupKey);
+            const orderTs = entry.created_at ? new Date(entry.created_at).getTime() : 0;
+
+            if (!existingGuest) {
+              guestMap.set(groupKey, {
+                id: groupKey,
+                isGuest: true,
+                name: guestName,
+                email: guestEmail,
+                phone: guestPhone,
+                role: 'GUEST',
+                orders: 1,
+                ltv: entry.status === 'CANCELLED' ? 0 : entry.total_amount,
+                status: 'Guest',
+                latestOrderStatus: entry.status,
+                latestTicket: entry.ticket_number,
+                latest_address: entry.delivery_address,
+                created_at: entry.created_at,
+                history: [entry],
+              });
+            } else {
+              const existingTs = existingGuest.created_at
+                ? new Date(existingGuest.created_at).getTime()
+                : 0;
+              const isNewer = orderTs >= existingTs;
+              existingGuest.orders += 1;
+              if (entry.status !== 'CANCELLED') {
+                existingGuest.ltv += entry.total_amount;
+              }
+              if (existingGuest.name === 'Guest Customer' && guestName !== 'Guest Customer') {
+                existingGuest.name = guestName;
+              }
+              if (!existingGuest.email && guestEmail) existingGuest.email = guestEmail;
+              if (isNewer) {
+                existingGuest.created_at = entry.created_at || existingGuest.created_at;
+                existingGuest.latestOrderStatus = entry.status;
+                existingGuest.latestTicket = entry.ticket_number;
+                if (entry.delivery_address) {
+                  existingGuest.latest_address = entry.delivery_address;
+                }
+              }
+              existingGuest.history.push(entry);
+            }
+          });
+        }
+
         if (anySuccess) {
           setCustomers(Array.from(mergedMap.values()));
+          setGuestProfiles(Array.from(guestMap.values()));
+          setReferenceNow(Date.now());
           setLoadError('');
           hasShownErrorRef.current = false;
         } else {
@@ -229,7 +351,7 @@ export default function Customers() {
     [toast]
   );
 
-  // Initial load + 15s polling + real-time Socket.IO refresh for new signups & orders
+  // Initial load + 15s polling + real-time Socket.IO refresh for new signups & guest orders
   useEffect(() => {
     fetchCustomers(false);
     const interval = setInterval(() => fetchCustomers(false), 15000);
@@ -255,6 +377,8 @@ export default function Customers() {
     socket.on('new_customer', handleRealtimeRefresh);
     socket.on('customer_registered', handleRealtimeRefresh);
     socket.on('new_order', handleRealtimeRefresh);
+    socket.on('order_broadcast', handleRealtimeRefresh);
+    socket.on('handshake_complete', handleRealtimeRefresh);
 
     return () => {
       clearInterval(interval);
@@ -263,52 +387,81 @@ export default function Customers() {
       socket.off('new_customer', handleRealtimeRefresh);
       socket.off('customer_registered', handleRealtimeRefresh);
       socket.off('new_order', handleRealtimeRefresh);
+      socket.off('order_broadcast', handleRealtimeRefresh);
+      socket.off('handshake_complete', handleRealtimeRefresh);
       socket.disconnect();
     };
   }, [fetchCustomers]);
 
+  const combinedDirectory = useMemo(
+    () => [...customers, ...guestProfiles],
+    [customers, guestProfiles]
+  );
+
   const stats = useMemo(() => {
-    const total = customers.length;
-    const recentCount = customers.filter((c) => isWithinLast7Days(c.created_at)).length;
+    const totalAccounts = customers.length;
+    const recentCount = customers.filter((c) =>
+      isWithinLast7Days(c.created_at, referenceNow)
+    ).length;
+    const guestOrderCount = guestProfiles.reduce((sum, g) => sum + (g.orders || 0), 0);
+    const totalLtv = combinedDirectory.reduce((sum, c) => sum + (Number(c.ltv) || 0), 0);
     const zeroOrderCount = customers.filter((c) => c.orders === 0).length;
-    const totalLtv = customers.reduce((sum, c) => sum + (Number(c.ltv) || 0), 0);
-    return { total, recentCount, zeroOrderCount, totalLtv };
-  }, [customers]);
+    return {
+      totalAccounts,
+      recentCount,
+      guestOrderCount,
+      guestProfileCount: guestProfiles.length,
+      zeroOrderCount,
+      totalLtv,
+    };
+  }, [customers, guestProfiles, combinedDirectory, referenceNow]);
 
   const filteredCustomers = useMemo(() => {
     const q = searchTerm.trim().toLowerCase();
 
-    const filtered = customers.filter((c) => {
-      if (segment === 'New' && !isWithinLast7Days(c.created_at)) return false;
+    const baseList =
+      segment === 'Guests'
+        ? guestProfiles
+        : segment === 'All'
+          ? combinedDirectory
+          : customers;
+
+    const filtered = baseList.filter((c) => {
+      if (segment === 'New' && !isWithinLast7Days(c.created_at, referenceNow)) return false;
       if (segment === 'WithOrders' && c.orders <= 0) return false;
       if (segment === 'NoOrders' && c.orders > 0) return false;
 
       if (!q) return true;
+      const matchesHistoryTicket = Array.isArray(c.history)
+        ? c.history.some((o) => String(o.ticket_number || '').toLowerCase().includes(q))
+        : false;
       return (
         String(c.name || '').toLowerCase().includes(q) ||
         String(c.email || '').toLowerCase().includes(q) ||
         String(c.phone || '').toLowerCase().includes(q) ||
-        String(c.id || '').toLowerCase().includes(q)
+        String(c.latestTicket || '').toLowerCase().includes(q) ||
+        String(c.latest_address || '').toLowerCase().includes(q) ||
+        String(c.id || '').toLowerCase().includes(q) ||
+        matchesHistoryTicket
       );
     });
 
     return [...filtered].sort((a, b) => {
       if (sortBy === 'ltv') return (b.ltv || 0) - (a.ltv || 0);
       if (sortBy === 'orders') return (b.orders || 0) - (a.orders || 0);
-      // Default: newest accounts first
       const tA = a.created_at ? new Date(a.created_at).getTime() : 0;
       const tB = b.created_at ? new Date(b.created_at).getTime() : 0;
       if (tB !== tA) return tB - tA;
       return String(b.id).localeCompare(String(a.id));
     });
-  }, [customers, searchTerm, segment, sortBy]);
+  }, [combinedDirectory, customers, guestProfiles, searchTerm, segment, sortBy, referenceNow]);
 
   if (loading) {
     return (
       <div className="p-20 text-center space-y-3">
         <Loader2 className="animate-spin mx-auto text-slate-400" size={32} />
         <p className="text-[10px] font-black uppercase tracking-widest text-slate-400">
-          Syncing Customer Accounts...
+          Syncing Customers &amp; Guest Orders...
         </p>
       </div>
     );
@@ -320,22 +473,23 @@ export default function Customers() {
       <div className="flex flex-col lg:flex-row lg:justify-between lg:items-end border-b-2 border-slate-900 pb-6 gap-4">
         <div>
           <h2 className="text-slate-900 font-black text-xl sm:text-2xl uppercase tracking-tighter">
-            Customer Accounts
+            Customers &amp; Guest Orders
           </h2>
           <p className="text-[10px] text-slate-500 font-bold uppercase tracking-widest mt-1">
-            {customers.length} Registered Accounts · Sorted by newest signups
+            {stats.totalAccounts} Registered Accounts · {stats.guestOrderCount} Guest{' '}
+            {stats.guestOrderCount === 1 ? 'Order' : 'Orders'}
           </p>
         </div>
 
         <div className="flex flex-wrap items-center gap-2.5 w-full lg:w-auto">
-          <div className="relative flex-1 sm:w-64">
+          <div className="relative flex-1 sm:w-72">
             <Search
               className="absolute left-3.5 top-1/2 -translate-y-1/2 text-slate-400"
               size={14}
             />
             <input
               type="text"
-              placeholder="Search name, email, or phone..."
+              placeholder="Search name, phone, email, or #ticket..."
               className="w-full bg-white border border-slate-200 rounded-xl pl-9 pr-4 py-2 text-xs font-bold text-slate-800 outline-none focus:border-slate-900 transition-all shadow-sm min-h-[40px]"
               value={searchTerm}
               onChange={(e) => setSearchTerm(e.target.value)}
@@ -345,7 +499,7 @@ export default function Customers() {
           <select
             value={sortBy}
             onChange={(e) => setSortBy(e.target.value)}
-            aria-label="Sort customer accounts"
+            aria-label="Sort customer directory"
             className="bg-white border border-slate-200 rounded-xl px-3 py-2 text-xs font-bold text-slate-700 outline-none focus:border-slate-900 min-h-[40px] cursor-pointer"
           >
             <option value="newest">Newest First</option>
@@ -357,7 +511,7 @@ export default function Customers() {
             type="button"
             onClick={() => fetchCustomers(true)}
             disabled={refreshing}
-            aria-label="Refresh customer accounts"
+            aria-label="Refresh customer directory"
             className="p-2.5 bg-white border border-slate-200 rounded-xl text-slate-600 hover:text-slate-900 hover:border-slate-300 transition-colors min-h-[40px] min-w-[40px] flex items-center justify-center cursor-pointer"
           >
             <RefreshCw size={15} className={refreshing ? 'animate-spin' : ''} />
@@ -369,9 +523,11 @@ export default function Customers() {
       <div className="grid grid-cols-2 lg:grid-cols-4 gap-3 sm:gap-4">
         <div className="bg-white border border-slate-200 rounded-xl p-4">
           <p className="text-[10px] font-bold text-slate-400 uppercase tracking-widest">
-            Total Customers
+            Registered Accounts
           </p>
-          <p className="text-2xl font-black text-slate-900 tabular-nums mt-1">{stats.total}</p>
+          <p className="text-2xl font-black text-slate-900 tabular-nums mt-1">
+            {stats.totalAccounts}
+          </p>
         </div>
         <div className="bg-white border border-slate-200 rounded-xl p-4">
           <p className="text-[10px] font-bold text-slate-400 uppercase tracking-widest">
@@ -383,10 +539,10 @@ export default function Customers() {
         </div>
         <div className="bg-white border border-slate-200 rounded-xl p-4">
           <p className="text-[10px] font-bold text-slate-400 uppercase tracking-widest">
-            Awaiting First Order
+            Guest Orders
           </p>
-          <p className="text-2xl font-black text-slate-900 tabular-nums mt-1">
-            {stats.zeroOrderCount}
+          <p className="text-2xl font-black text-amber-600 tabular-nums mt-1">
+            {stats.guestOrderCount}
           </p>
         </div>
         <div className="bg-white border border-slate-200 rounded-xl p-4">
@@ -402,10 +558,11 @@ export default function Customers() {
       {/* SEGMENT FILTERS */}
       <div className="flex items-center gap-1.5 bg-slate-100 p-1 rounded-xl w-full sm:w-max overflow-x-auto">
         {[
-          { key: 'All', label: `All (${customers.length})` },
+          { key: 'All', label: `All (${combinedDirectory.length})` },
+          { key: 'Guests', label: `Guest Orders (${stats.guestProfileCount})` },
           { key: 'New', label: `New Accounts (${stats.recentCount})` },
           { key: 'NoOrders', label: `0 Orders (${stats.zeroOrderCount})` },
-          { key: 'WithOrders', label: `Ordering (${customers.length - stats.zeroOrderCount})` },
+          { key: 'WithOrders', label: `Ordering (${stats.totalAccounts - stats.zeroOrderCount})` },
         ].map((tab) => (
           <button
             key={tab.key}
@@ -438,31 +595,42 @@ export default function Customers() {
         </div>
       )}
 
-      {/* CUSTOMER LEDGER */}
+      {/* CUSTOMER & GUEST LEDGER */}
       <div className="bg-white border border-slate-200 shadow-sm overflow-x-auto rounded-xl w-full">
-        <table className="w-full text-left min-w-[700px]">
+        <table className="w-full text-left min-w-[740px]">
           <thead className="bg-slate-50 text-[10px] font-black text-slate-400 uppercase tracking-widest border-b border-slate-200">
             <tr>
-              <th className="px-4 sm:px-6 py-4 whitespace-nowrap">Customer Profile</th>
-              <th className="px-4 sm:px-6 py-4 whitespace-nowrap">Joined</th>
-              <th className="px-4 sm:px-6 py-4 whitespace-nowrap">LTV &amp; Orders</th>
-              <th className="px-4 sm:px-6 py-4 whitespace-nowrap">Account Status</th>
-              <th className="px-4 sm:px-6 py-4 text-right whitespace-nowrap">History</th>
+              <th className="px-4 sm:px-6 py-4 whitespace-nowrap">Customer / Guest</th>
+              <th className="px-4 sm:px-6 py-4 whitespace-nowrap">Date</th>
+              <th className="px-4 sm:px-6 py-4 whitespace-nowrap">Spend &amp; Orders</th>
+              <th className="px-4 sm:px-6 py-4 whitespace-nowrap">Account Type</th>
+              <th className="px-4 sm:px-6 py-4 text-right whitespace-nowrap">Orders</th>
             </tr>
           </thead>
           <tbody className="divide-y divide-slate-100">
             {filteredCustomers.map((customer) => {
-              const isNew = isWithinLast7Days(customer.created_at);
+              const isNew =
+                !customer.isGuest && isWithinLast7Days(customer.created_at, referenceNow);
               return (
                 <tr key={customer.id} className="hover:bg-slate-50/70 transition-colors">
                   <td className="px-4 sm:px-6 py-4">
                     <div className="flex items-center gap-3">
                       <div
                         className={`w-9 h-9 rounded-lg flex items-center justify-center shrink-0 ${
-                          isNew ? 'bg-indigo-50 text-indigo-600' : 'bg-slate-100 text-slate-500'
+                          customer.isGuest
+                            ? 'bg-amber-50 text-amber-600'
+                            : isNew
+                              ? 'bg-indigo-50 text-indigo-600'
+                              : 'bg-slate-100 text-slate-500'
                         }`}
                       >
-                        {isNew ? <UserPlus size={17} /> : <User size={17} />}
+                        {customer.isGuest ? (
+                          <UserCheck size={17} />
+                        ) : isNew ? (
+                          <UserPlus size={17} />
+                        ) : (
+                          <User size={17} />
+                        )}
                       </div>
                       <div className="min-w-0">
                         <div className="flex items-center gap-2">
@@ -474,6 +642,11 @@ export default function Customers() {
                               New
                             </span>
                           )}
+                          {customer.isGuest && customer.latestTicket && (
+                            <span className="text-[10px] font-extrabold uppercase text-amber-700 tabular-nums">
+                              #{customer.latestTicket}
+                            </span>
+                          )}
                         </div>
                         <p className="text-[11px] font-medium text-slate-500 flex flex-wrap items-center gap-x-2 gap-y-0.5 mt-0.5">
                           <span className="inline-flex items-center gap-1 tabular-nums">
@@ -482,8 +655,16 @@ export default function Customers() {
                           {customer.email && (
                             <>
                               <span aria-hidden="true">·</span>
-                              <span className="inline-flex items-center gap-1 truncate max-w-[200px]">
+                              <span className="inline-flex items-center gap-1 truncate max-w-[180px]">
                                 <Mail size={10} className="shrink-0" /> {customer.email}
+                              </span>
+                            </>
+                          )}
+                          {customer.latest_address && (
+                            <>
+                              <span aria-hidden="true">·</span>
+                              <span className="inline-flex items-center gap-1 truncate max-w-[200px]">
+                                <MapPin size={10} className="shrink-0" /> {customer.latest_address}
                               </span>
                             </>
                           )}
@@ -511,15 +692,28 @@ export default function Customers() {
                   </td>
 
                   <td className="px-4 sm:px-6 py-4 whitespace-nowrap">
-                    <span
-                      className={`px-2.5 py-1 rounded-md text-[10px] font-black uppercase tracking-wider border ${
-                        customer.status === 'Active'
-                          ? 'bg-emerald-50 text-emerald-700 border-emerald-200'
-                          : 'bg-rose-50 text-rose-700 border-rose-200'
-                      }`}
-                    >
-                      {customer.status}
-                    </span>
+                    {customer.isGuest ? (
+                      <div className="flex flex-col items-start gap-0.5">
+                        <span className="px-2.5 py-1 rounded-md text-[10px] font-black uppercase tracking-wider border bg-amber-50 text-amber-800 border-amber-200">
+                          Guest Checkout
+                        </span>
+                        {customer.latestOrderStatus && (
+                          <span className="text-[9px] font-bold uppercase text-slate-400">
+                            Latest: {customer.latestOrderStatus.replace(/_/g, ' ')}
+                          </span>
+                        )}
+                      </div>
+                    ) : (
+                      <span
+                        className={`px-2.5 py-1 rounded-md text-[10px] font-black uppercase tracking-wider border ${
+                          customer.status === 'Active'
+                            ? 'bg-emerald-50 text-emerald-700 border-emerald-200'
+                            : 'bg-rose-50 text-rose-700 border-rose-200'
+                        }`}
+                      >
+                        {customer.status}
+                      </span>
+                    )}
                   </td>
 
                   <td className="px-4 sm:px-6 py-4 text-right space-x-1 whitespace-nowrap">
@@ -535,18 +729,24 @@ export default function Customers() {
                       type="button"
                       onClick={() =>
                         toast.info(
-                          `${customer.name} account is ${customer.status} (Joined ${formatJoinedDate(
-                            customer.created_at
-                          )}).`,
-                          'Customer Account'
+                          customer.isGuest
+                            ? `Guest checkout profile (${customer.phone || 'no phone'}) has ${customer.orders} ${
+                                customer.orders === 1 ? 'order' : 'orders'
+                              }.`
+                            : `${customer.name} account is ${customer.status} (Joined ${formatJoinedDate(
+                                customer.created_at
+                              )}).`,
+                          customer.isGuest ? 'Guest Profile' : 'Customer Account'
                         )
                       }
                       className={`p-2 rounded-lg transition-all border border-transparent cursor-pointer ${
-                        customer.status === 'Active'
-                          ? 'text-emerald-600 hover:bg-emerald-50'
-                          : 'text-rose-500 hover:bg-rose-50'
+                        customer.isGuest
+                          ? 'text-amber-600 hover:bg-amber-50'
+                          : customer.status === 'Active'
+                            ? 'text-emerald-600 hover:bg-emerald-50'
+                            : 'text-rose-500 hover:bg-rose-50'
                       }`}
-                      title="Account Verification"
+                      title="Profile Summary"
                     >
                       <ShieldCheck size={16} />
                     </button>
@@ -560,7 +760,7 @@ export default function Customers() {
         {filteredCustomers.length === 0 && (
           <div className="p-12 text-center space-y-2">
             <p className="text-slate-500 text-xs font-black uppercase tracking-widest">
-              No matching customer accounts found
+              No matching customers or guest orders found
             </p>
             {(searchTerm || segment !== 'All') && (
               <button
@@ -594,15 +794,23 @@ export default function Customers() {
                 </button>
 
                 <div className="mb-6">
-                  <h3 className="text-xl font-black text-slate-900 tracking-tight">
-                    {selectedCustomer.name}
-                  </h3>
+                  <div className="flex items-center gap-2">
+                    <h3 className="text-xl font-black text-slate-900 tracking-tight">
+                      {selectedCustomer.name}
+                    </h3>
+                    {selectedCustomer.isGuest && (
+                      <span className="px-2 py-0.5 rounded bg-amber-100 text-amber-800 text-[10px] font-black uppercase">
+                        Guest
+                      </span>
+                    )}
+                  </div>
                   <p className="text-[11px] font-bold text-slate-400 uppercase tracking-widest mt-1">
-                    Joined {formatJoinedDate(selectedCustomer.created_at)} · Transaction Audit
+                    {selectedCustomer.isGuest ? 'Last order' : 'Joined'}{' '}
+                    {formatJoinedDate(selectedCustomer.created_at)} · Order Audit
                   </p>
                 </div>
 
-                <div className="space-y-3 max-h-[300px] overflow-y-auto pr-1">
+                <div className="space-y-3 max-h-[320px] overflow-y-auto pr-1">
                   {history.length === 0 ? (
                     <p className="text-xs font-bold text-slate-400 text-center py-6 uppercase">
                       No orders placed yet
@@ -611,35 +819,37 @@ export default function Customers() {
                     history.map((order, idx) => (
                       <div
                         key={order?.id ?? idx}
-                        className="flex justify-between items-center p-4 bg-slate-50 border border-slate-100 rounded-xl"
+                        className="flex justify-between items-center p-4 bg-slate-50 border border-slate-100 rounded-xl gap-3"
                       >
-                        <div className="flex items-center gap-3">
-                          <div className="p-2 bg-white text-indigo-600 rounded-lg shadow-sm">
+                        <div className="flex items-center gap-3 min-w-0">
+                          <div className="p-2 bg-white text-indigo-600 rounded-lg shadow-sm shrink-0">
                             <ShoppingBag size={16} />
                           </div>
-                          <div>
+                          <div className="min-w-0">
                             <p className="font-black text-slate-900 text-xs tabular-nums">
-                              #{String(order?.ticket_number ?? order?.id ?? idx).slice(-6)}
+                              #{String(order?.ticket_number ?? order?.id ?? idx).slice(-6)} ·{' '}
+                              {order?.restaurant_name || 'Vendor'}
                             </p>
-                            <p className="text-[10px] font-bold text-slate-400 uppercase">
-                              {order?.date ||
-                                (order?.created_at ? formatJoinedDate(order.created_at) : 'N/A')}
+                            <p className="text-[10px] font-bold text-slate-400 uppercase truncate">
+                              {order?.created_at ? formatJoinedDate(order.created_at) : 'N/A'}
+                              {order?.delivery_address ? ` · ${order.delivery_address}` : ''}
                             </p>
                           </div>
                         </div>
-                        <div className="text-right">
+                        <div className="text-right shrink-0">
                           <p className="font-black text-slate-900 text-xs tabular-nums">
-                            {order?.total ??
-                              `${Number(order?.total_amount || 0).toLocaleString()} XAF`}
+                            {`${Number(order?.total_amount || 0).toLocaleString()} XAF`}
                           </p>
                           <p
                             className={`text-[9px] font-black uppercase ${
                               order?.status === 'DELIVERED' || order?.status === 'PAID'
                                 ? 'text-emerald-600'
-                                : 'text-rose-600'
+                                : order?.status === 'CANCELLED'
+                                  ? 'text-rose-600'
+                                  : 'text-amber-600'
                             }`}
                           >
-                            {order?.status || 'UNKNOWN'}
+                            {String(order?.status || 'UNKNOWN').replace(/_/g, ' ')}
                           </p>
                         </div>
                       </div>
