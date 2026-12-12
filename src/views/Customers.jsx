@@ -69,11 +69,13 @@ function normalizeOrderEntry(order, idx) {
 
 function normalizeCustomerRecord(raw, idx) {
   const userObj = raw?.user && typeof raw.user === 'object' ? raw.user : {};
-  const rawOrdersArr = Array.isArray(raw?.history)
-    ? raw.history
-    : Array.isArray(raw?.orders)
-      ? raw.orders
-      : [];
+  const rawOrdersArr = (
+    Array.isArray(raw?.history)
+      ? raw.history
+      : Array.isArray(raw?.orders)
+        ? raw.orders
+        : []
+  ).filter((o) => !['CANCELLED', 'REJECTED', 'FAILED'].includes(String(o?.status || '').toUpperCase()));
 
   const orderCount =
     typeof raw?.orders_count === 'number'
@@ -255,6 +257,8 @@ export default function Customers() {
           const ordersList = extractArray(ordersJson, ['orders', 'data', 'items']);
 
           ordersList.forEach((rawOrder, idx) => {
+            const st = String(rawOrder?.status || '').toUpperCase();
+            if (['CANCELLED', 'REJECTED', 'FAILED'].includes(st)) return;
             if (!isGuestOrderRecord(rawOrder)) return;
             const entry = normalizeOrderEntry(rawOrder, idx);
             const guestName =

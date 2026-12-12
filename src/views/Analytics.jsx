@@ -196,6 +196,13 @@ export default function Analytics() {
     return dataPoints;
   }, [dashboardData, period]);
 
+  const recentOrders = useMemo(() => {
+    if (!Array.isArray(dashboardData?.orders)) return [];
+    return dashboardData.orders
+      .filter((o) => !['CANCELLED', 'REJECTED', 'FAILED'].includes(String(o?.status || '').toUpperCase()))
+      .slice(0, 10);
+  }, [dashboardData]);
+
   if (loading) return (
     <div className="flex h-[80vh] items-center justify-center flex-col animate-in fade-in zoom-in duration-500">
        <div className="relative">
@@ -349,14 +356,13 @@ export default function Analytics() {
           </div>
           
           <div className="flex-1 overflow-y-auto space-y-3 pr-2 custom-scrollbar max-h-[400px]">
-             {dashboardData?.orders?.slice(0, 10).map((o, i) => (
-                <div key={i} className="flex items-center justify-between p-4 rounded-2xl hover:bg-slate-50 transition-colors cursor-default border border-transparent hover:border-slate-100 group">
+             {recentOrders.map((o, i) => (
+                <div key={o.id || i} className="flex items-center justify-between p-4 rounded-2xl hover:bg-slate-50 transition-colors cursor-default border border-transparent hover:border-slate-100 group">
                    <div className="flex items-center gap-4">
                       <div className={`w-12 h-12 rounded-2xl flex items-center justify-center text-xs font-black uppercase shadow-sm transition-transform group-hover:scale-110 ${
-                          o.status === 'DELIVERED' ? 'bg-emerald-100 text-emerald-600 border border-emerald-200' : 
-                          o.status === 'CANCELLED' ? 'bg-rose-100 text-rose-600 border border-rose-200' : 'bg-amber-100 text-amber-600 border border-amber-200'
+                          o.status === 'DELIVERED' ? 'bg-emerald-100 text-emerald-600 border border-emerald-200' : 'bg-amber-100 text-amber-600 border border-amber-200'
                       }`}>
-                          {o.status === 'DELIVERED' ? 'OK' : o.status === 'CANCELLED' ? 'XX' : '..'}
+                          {o.status === 'DELIVERED' ? 'OK' : '..'}
                       </div>
                       <div>
                          <p className="text-sm font-black text-slate-900">#{o.ticket_number}</p>
@@ -374,7 +380,7 @@ export default function Analytics() {
                 </div>
              ))}
              
-             {(!dashboardData?.orders || dashboardData.orders.length === 0) && (
+             {recentOrders.length === 0 && (
                 <div className="text-center py-16 border-2 border-dashed border-slate-100 rounded-[32px] bg-slate-50/50">
                     <Activity size={40} className="mx-auto text-slate-300 mb-3" />
                     <p className="text-slate-400 text-xs font-black uppercase tracking-widest">No recent activity</p>

@@ -132,28 +132,22 @@ export default function Complaints({ platformSettings }) {
         const incidentRecords = list
           .filter((order) => {
             const st = String(order.status || '').toUpperCase();
-            const isCancelledOrFailed = ['CANCELLED', 'REJECTED', 'FAILED'].includes(st);
             const isActiveStuck =
               ['PENDING', 'CONFIRMED', 'PREPARING', 'READY_FOR_PICKUP', 'ACCEPTED'].includes(st) &&
               getWaitMinutes(order.created_at) >= 30;
-            return isCancelledOrFailed || isActiveStuck;
+            return isActiveStuck;
           })
           .map((order) => {
             const st = String(order.status || '').toUpperCase();
             const mins = getWaitMinutes(order.created_at);
-            const isCancelled = ['CANCELLED', 'REJECTED', 'FAILED'].includes(st);
             const isReviewed = reviewed.has(String(order.id));
             return {
               id: order.id,
               order_id: order.ticket_number || order.id,
-              subject: isCancelled
-                ? `Order #${order.ticket_number || String(order.id).slice(-6)} ${st}`
-                : `SLA Delay Alert (${mins}m): Order #${order.ticket_number || String(order.id).slice(-6)}`,
-              message: isCancelled
-                ? `${order.restaurant?.restaurant_name || 'Vendor'} · ${Number(order.total_amount || 0).toLocaleString()} XAF · ${order.delivery_address || 'Delivery order'} (${st.toLowerCase()})`
-                : `Active order stalled at ${st.replace(/_/g, ' ')} for ${mins} mins (${order.restaurant?.restaurant_name || 'Vendor'} → ${order.delivery_address || 'Customer'}).`,
-              user_name: order.customer?.full_name || order.user?.full_name || 'Customer',
-              user_phone: order.customer?.phone || order.user?.phone || '',
+              subject: `SLA Delay Alert (${mins}m): Order #${order.ticket_number || String(order.id).slice(-6)}`,
+              message: `Active order stalled at ${st.replace(/_/g, ' ')} for ${mins} mins (${order.restaurant?.restaurant_name || 'Vendor'} → ${order.delivery_address || 'Customer'}).`,
+              user_name: order.customer?.full_name || order.user?.full_name || order.guest_name || order.customer_name || 'Customer',
+              user_phone: order.customer?.phone || order.user?.phone || order.guest_phone || order.customer_phone || '',
               vendor_name: order.restaurant?.restaurant_name || '',
               vendor_phone: order.restaurant?.phone || '',
               rider_name: order.rider?.user?.full_name || '',
@@ -254,7 +248,7 @@ export default function Complaints({ platformSettings }) {
 
   const handleCancelStuckOrder = async (ticket) => {
     const prevComplaints = [...complaints];
-    setComplaints((prev) => prev.map((c) => (c.id === ticket.id ? { ...c, status: 'Resolved', raw_status: 'CANCELLED' } : c)));
+    setComplaints((prev) => prev.filter((c) => c.id !== ticket.id));
 
     try {
       const token = localStorage.getItem('token');
@@ -331,7 +325,7 @@ export default function Complaints({ platformSettings }) {
           <p className="text-[10px] text-slate-500 font-bold uppercase tracking-widest mt-1">
             {sourceMode === 'tickets'
               ? 'Customer escalations, partner disputes & resolution queue'
-              : 'Live cancelled orders, SLA delay alerts & direct escalation handling'}
+              : 'Live SLA delay alerts & direct escalation handling'}
           </p>
         </div>
 
@@ -389,7 +383,7 @@ export default function Complaints({ platformSettings }) {
                 Live Order Incident & Escalation Feed Active
               </p>
               <p className="text-[11px] text-slate-300 mt-0.5">
-                Showing real cancelled orders and orders stalled over 30 minutes for proactive dispute resolution.
+                Showing active orders stalled over 30 minutes for proactive dispute resolution.
               </p>
             </div>
           </div>

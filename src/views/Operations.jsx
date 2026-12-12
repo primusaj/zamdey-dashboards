@@ -24,6 +24,7 @@ import { API_URL, BASE_URL } from '../config';
 
 const PRE_DISPATCH_STATUSES = ['PENDING', 'CONFIRMED', 'PREPARING'];
 const TRANSIT_STATUSES = ['ACCEPTED', 'RIDER_ASSIGNED', 'PICKED_UP', 'ON_THE_WAY'];
+const EXCLUDED_ORDER_STATUSES = ['CANCELLED', 'REJECTED', 'FAILED'];
 
 function extractOrdersArray(payload) {
   if (Array.isArray(payload)) return payload;
@@ -105,7 +106,9 @@ export default function Operations({ locations = [] }) {
 
         if (ordersRes.ok) {
           const ordersData = await ordersRes.json();
-          const list = extractOrdersArray(ordersData);
+          const list = extractOrdersArray(ordersData).filter(
+            (o) => !EXCLUDED_ORDER_STATUSES.includes(String(o?.status || '').toUpperCase())
+          );
           setAllOrders(list);
           setNowMs(Date.now());
           hasShownErrorRef.current = false;
@@ -177,7 +180,9 @@ export default function Operations({ locations = [] }) {
     setUpdatingOrderId(order.id);
     const prevOrders = [...allOrders];
     setAllOrders((prev) =>
-      prev.map((o) => (o.id === order.id ? { ...o, status: nextStatus } : o))
+      nextStatus === 'CANCELLED'
+        ? prev.filter((o) => o.id !== order.id)
+        : prev.map((o) => (o.id === order.id ? { ...o, status: nextStatus } : o))
     );
 
     try {
