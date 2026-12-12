@@ -1,6 +1,7 @@
 import React, { createContext, useContext, useState, useCallback, useMemo } from 'react';
 import { motion, AnimatePresence } from 'framer-motion';
 import { CheckCircle2, AlertCircle, AlertTriangle, Info, X } from 'lucide-react';
+import { getFriendlyErrorMessage } from '../config';
 
 const ToastContext = createContext(null);
 
@@ -25,8 +26,18 @@ export const ToastProvider = ({ children }) => {
 
   const toast = useMemo(() => ({
     success: (message, title = 'Success') => addToast({ type: 'success', title, message }),
-    error: (message, title = 'Attention Required') => addToast({ type: 'error', title, message }),
-    warning: (message, title = 'Warning') => addToast({ type: 'warning', title, message }),
+    error: (message, title = 'Attention Required') =>
+      addToast({
+        type: 'error',
+        title,
+        message: getFriendlyErrorMessage(message, 'Something went wrong. Please try again shortly.'),
+      }),
+    warning: (message, title = 'Warning') =>
+      addToast({
+        type: 'warning',
+        title,
+        message: getFriendlyErrorMessage(message, 'Please review your details and try again.'),
+      }),
     info: (message, title = 'Notice') => addToast({ type: 'info', title, message }),
     dismiss: removeToast,
   }), [addToast, removeToast]);

@@ -153,3 +153,47 @@ export async function fetchPlatformSettings(token, isAdmin = false) {
   return getCachedPlatformSettings();
 }
 
+const TECHNICAL_ERROR_PATTERNS = [
+  /prisma/i,
+  /\binvocation\b/i,
+  /does not exist/i,
+  /\bcolumn\b.*\b(table|database|relation)\b/i,
+  /\b(postgres|postgresql|mysql|sqlite|sequelize|typeorm|mongoose)\b/i,
+  /\b(select|insert|update|delete|alter)\s+.*\bfrom\b/i,
+  /\bP20\d{2}\b/,
+  /\b(econnrefused|etimedout|enotfound|econnreset)\b/i,
+  /\b(typeerror|syntaxerror|referenceerror|rangeerror)\b/i,
+  /cannot read propert/i,
+  /unexpected token/i,
+  /<!doctype|<html/i,
+  /\n\s*at\s+/i,
+  /internal server error/i,
+];
+
+export function isTechnicalErrorMessage(message) {
+  if (!message || typeof message !== 'string') return false;
+  const trimmed = message.trim();
+  if (!trimmed) return false;
+  if (TECHNICAL_ERROR_PATTERNS.some((pattern) => pattern.test(trimmed))) {
+    return true;
+  }
+  if (trimmed.length > 220 && /[`{}[\]();]/.test(trimmed)) {
+    return true;
+  }
+  return false;
+}
+
+export function getFriendlyErrorMessage(
+  rawMessage,
+  fallbackMessage = 'Something went wrong. Please try again shortly.',
+  statusCode = null
+) {
+  const msg = typeof rawMessage === 'string' ? rawMessage.trim() : '';
+  if (!msg || isTechnicalErrorMessage(msg)) {
+    return fallbackMessage;
+  }
+  if (typeof statusCode === 'number' && statusCode >= 500) {
+    return fallbackMessage;
+  }
+  return msg;
+}

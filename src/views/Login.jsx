@@ -31,7 +31,9 @@ import {
   DEFAULT_ZONES,
   fetchPlatformSettings,
   fetchSafeZones,
+  getFriendlyErrorMessage,
   getWhatsAppHref,
+  isTechnicalErrorMessage,
 } from '../config';
 import { useToast } from '../context/ToastContext';
 import {
@@ -323,8 +325,17 @@ export default function Login({ onLogin, onOpenPolicy }) {
           const msg = `This account is currently suspended.${contactHint}`;
           setAuthBanner({ type: 'error', message: msg });
           toast.error(msg, 'Account Suspended');
+        } else if (res.status >= 500 || isTechnicalErrorMessage(resData.message || resData.error)) {
+          const msg =
+            'Sign-in is temporarily unavailable due to a server issue. Please try again in a few moments.';
+          setAuthBanner({ type: 'error', message: msg });
+          toast.error(msg, 'Service Unavailable');
         } else {
-          const msg = resData.message || resData.error || 'Invalid email or password. Please verify your credentials.';
+          const msg = getFriendlyErrorMessage(
+            resData.message || resData.error,
+            'Invalid email or password. Please verify your credentials.',
+            res.status
+          );
           setAuthBanner({ type: 'error', message: msg });
           toast.error(msg, 'Authentication Failed');
         }
@@ -416,9 +427,13 @@ export default function Login({ onLogin, onOpenPolicy }) {
         );
         scrollFormIntoView();
       } else {
-        const msg = data.message || 'Failed to submit application. Please verify your details.';
+        const msg = getFriendlyErrorMessage(
+          data.message || data.error,
+          'We could not submit your application right now. Please check your details and try again.',
+          res.status
+        );
         setAuthBanner({ type: 'error', message: msg });
-        toast.error(msg, 'Registration Rejected');
+        toast.error(msg, res.status >= 500 ? 'Service Unavailable' : 'Registration Rejected');
       }
     } catch {
       const msg = 'Server is temporarily unreachable. Please try again shortly.';
