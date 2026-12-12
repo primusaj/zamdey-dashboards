@@ -1,6 +1,6 @@
 import React, { useState, useEffect, useCallback } from 'react';
 import { 
-  Search, MapPin, Phone, 
+  Search, MapPin, Phone, Mail,
   Store, Power, Edit2, Check, X, Loader2, ShieldAlert, Trash2, PowerOff, Plus
 } from 'lucide-react';
 import { useForm } from 'react-hook-form';
@@ -29,12 +29,38 @@ export default function Restaurants({ locations = [] }) {
   const fetchRestaurants = useCallback(async () => {
     try {
       const token = localStorage.getItem('token');
-      const res = await fetch(`${API_URL}/admin/restaurants`, {
-        headers: { 'Authorization': `Bearer ${token}` }
-      });
+      const headers = { 'Authorization': `Bearer ${token}` };
+      const [res, usersRes] = await Promise.all([
+        fetch(`${API_URL}/admin/restaurants`, { headers }),
+        fetch(`${API_URL}/admin/users`, { headers }).catch(() => null),
+      ]);
+
+      const userEmailById = new Map();
+      if (usersRes && usersRes.ok) {
+        const usersPayload = await usersRes.json().catch(() => []);
+        const usersArr = Array.isArray(usersPayload)
+          ? usersPayload
+          : usersPayload?.users || usersPayload?.data || [];
+        usersArr.forEach((u) => {
+          if (u?.id && u?.email) userEmailById.set(String(u.id), u.email);
+        });
+      }
+
       if (res.ok) {
         const data = await res.json();
-        setRestaurants(Array.isArray(data) ? data : []);
+        const list = Array.isArray(data) ? data : data?.restaurants || [];
+        setRestaurants(
+          list.map((r) => ({
+            ...r,
+            email:
+              r.email ||
+              r.owner_email ||
+              r.user?.email ||
+              (r.user_id ? userEmailById.get(String(r.user_id)) : '') ||
+              '',
+            account_status: String(r.account_status || r.status || 'ACTIVE').toUpperCase(),
+          }))
+        );
       } else {
         toast.error('Could not load restaurant partners.', 'Sync Failed');
       }
@@ -92,7 +118,8 @@ export default function Restaurants({ locations = [] }) {
   // 🛑 SUSPEND / ACTIVATE
   const handleToggleSuspend = async (restaurant) => {
     const prevRestaurants = [...restaurants];
-    const isSuspending = restaurant.account_status !== 'SUSPENDED';
+    const currentStatus = String(restaurant.account_status || 'ACTIVE').toUpperCase();
+    const isSuspending = currentStatus === 'ACTIVE';
     const nextStatus = isSuspending ? 'SUSPENDED' : 'ACTIVE';
 
     setRestaurants(prev => prev.map(r => r.id === restaurant.id ? { ...r, account_status: nextStatus } : r));
@@ -168,11 +195,19 @@ export default function Restaurants({ locations = [] }) {
 
   // 🔍 FILTER LOGIC
   const filtered = restaurants.filter(r => {
-    const matchesSearch = (r.name || r.restaurant_name || "").toLowerCase().includes(search.toLowerCase());
-    const matchesFilter = 
+    const q = search.trim().toLowerCase();
+    const matchesSearch =
+      !q ||
+      (r.name || r.restaurant_name || "").toLowerCase().includes(q) ||
+      (r.email || "").toLowerCase().includes(q) ||
+      (r.phone || "").toLowerCase().includes(q);
+    const statusNorm = String(r.account_status || 'ACTIVE').toUpperCase();
+    const matchesFilter =
       filter === 'ALL' ? true :
       filter === 'OPEN' ? r.is_open :
-      filter === 'CLOSED' ? !r.is_open : true;
+      filter === 'CLOSED' ? !r.is_open :
+      filter === 'PENDING' ? statusNorm === 'PENDING' :
+      filter === 'SUSPENDED' ? statusNorm === 'SUSPENDED' : true;
     return matchesSearch && matchesFilter;
   });
 
@@ -220,13 +255,13 @@ export default function Restaurants({ locations = [] }) {
              />
            </div>
            
-           <div className="flex bg-slate-100 p-1 rounded-xl w-full sm:w-auto justify-between sm:justify-start">
-              {['ALL', 'OPEN', 'CLOSED'].map(f => (
+           <div className="flex bg-slate-100 p-1 rounded-xl w-full sm:w-auto overflow-x-auto">
+              {['ALL', 'OPEN', 'CLOSED', 'PENDING', 'SUSPENDED'].map(f => (
                 <button 
                   key={f} 
                   type="button"
                   onClick={() => setFilter(f)} 
-                  className={`flex-1 sm:flex-none px-4 py-2 rounded-lg text-[10px] font-black uppercase transition-all min-h-[40px] cursor-pointer ${
+                  className={`flex-1 sm:flex-none px-3.5 py-2 rounded-lg text-[10px] font-black uppercase transition-all min-h-[40px] whitespace-nowrap cursor-pointer ${
                     filter === f ? 'bg-white shadow-sm text-indigo-600 font-bold' : 'text-slate-400 hover:text-slate-600'
                   }`}
                 >
@@ -239,17 +274,25 @@ export default function Restaurants({ locations = [] }) {
 
       {/* 🏬 GRID VIEW */}
       <div className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-3 gap-6">
-         {filtered.map(restaurant => (
-            <div key={restaurant.id} className={`bg-white border rounded-2xl sm:rounded-[24px] p-4 sm:p-6 shadow-sm hover:shadow-xl transition-all group relative overflow-hidden ${restaurant.account_status === 'SUSPENDED' ? 'border-rose-200 bg-rose-50/30' : 'border-slate-200'}`}>
+         {filtered.map(restaurant => {
+            const accountStatus = String(restaurant.account_status || 'ACTIVE').toUpperCase();
+            const isInactive = accountStatus !== 'ACTIVE';
+            return (
+            <div key={restaurant.id} className={`bg-white border rounded-2xl sm:rounded-[24px] p-4 sm:p-6 shadow-sm hover:shadow-xl transition-all group relative overflow-hidden ${accountStatus === 'SUSPENDED' ? 'border-rose-200 bg-rose-50/30' : accountStatus === 'PENDING' ? 'border-amber-200 bg-amber-50/20' : 'border-slate-200'}`}>
                
                {/* STATUS BADGES */}
                <div className="absolute top-4 right-4 flex gap-2">
-                   {restaurant.account_status === 'SUSPENDED' && (
-                       <div className="px-3 py-1 rounded-full text-[9px] font-black uppercase tracking-widest border bg-rose-100 text-rose-600 border-rose-200 flex items-center gap-1">
+                   {accountStatus === 'SUSPENDED' && (
+                       <div className="px-2.5 py-1 rounded-md text-[9px] font-black uppercase tracking-widest border bg-rose-100 text-rose-600 border-rose-200 flex items-center gap-1">
                           <ShieldAlert size={10}/> Suspended
                        </div>
                    )}
-                   <div className={`px-3 py-1 rounded-full text-[9px] font-black uppercase tracking-widest border ${
+                   {accountStatus === 'PENDING' && (
+                       <div className="px-2.5 py-1 rounded-md text-[9px] font-black uppercase tracking-widest border bg-amber-100 text-amber-700 border-amber-200 flex items-center gap-1">
+                          <ShieldAlert size={10}/> Pending
+                       </div>
+                   )}
+                   <div className={`px-2.5 py-1 rounded-md text-[9px] font-black uppercase tracking-widest border ${
                       restaurant.is_open ? 'bg-emerald-50 text-emerald-600 border-emerald-100' : 'bg-slate-50 text-slate-500 border-slate-100'
                    }`}>
                       {restaurant.is_open ? 'Open' : 'Closed'}
@@ -258,19 +301,24 @@ export default function Restaurants({ locations = [] }) {
 
                {/* MAIN INFO */}
                <div className="flex items-start gap-4 mb-6">
-                  <div className={`w-16 h-16 rounded-2xl flex items-center justify-center font-black text-2xl uppercase shrink-0 ${restaurant.account_status === 'SUSPENDED' ? 'bg-rose-100 text-rose-400' : 'bg-slate-100 text-slate-400'}`}>
+                  <div className={`w-16 h-16 rounded-2xl flex items-center justify-center font-black text-2xl uppercase shrink-0 ${accountStatus === 'SUSPENDED' ? 'bg-rose-100 text-rose-400' : accountStatus === 'PENDING' ? 'bg-amber-100 text-amber-600' : 'bg-slate-100 text-slate-400'}`}>
                       {(restaurant.name || restaurant.restaurant_name || "R").charAt(0)}
                   </div>
                   <div className="min-w-0 pr-16">
-                     <h3 className={`font-black text-lg leading-tight mb-1 truncate ${restaurant.account_status === 'SUSPENDED' ? 'text-rose-900 line-through decoration-rose-300' : 'text-slate-900'}`}>
+                     <h3 className={`font-black text-lg leading-tight mb-1 truncate ${accountStatus === 'SUSPENDED' ? 'text-rose-900 line-through decoration-rose-300' : 'text-slate-900'}`}>
                        {restaurant.name || restaurant.restaurant_name}
                      </h3>
                      <p className="text-xs text-slate-400 font-bold flex items-center gap-1 truncate">
                         <MapPin size={12} className="shrink-0" /> {restaurant.address || "Douala Central"}
                      </p>
                      {restaurant.phone && (
-                       <p className="text-[10px] text-slate-400 font-bold flex items-center gap-1 mt-0.5">
+                       <p className="text-[10px] text-slate-400 font-bold flex items-center gap-1 mt-0.5 tabular-nums">
                          <Phone size={10} className="shrink-0" /> {restaurant.phone}
+                       </p>
+                     )}
+                     {restaurant.email && (
+                       <p className="text-[10px] text-indigo-600 font-bold flex items-center gap-1 mt-0.5 truncate">
+                         <Mail size={10} className="shrink-0" /> {restaurant.email}
                        </p>
                      )}
                   </div>
@@ -323,14 +371,14 @@ export default function Restaurants({ locations = [] }) {
                        type="button"
                        onClick={() => handleToggleSuspend(restaurant)} 
                        className={`p-2.5 rounded-xl border text-xs font-bold transition-colors cursor-pointer flex items-center gap-1.5 ${
-                         restaurant.account_status === 'SUSPENDED' 
+                         isInactive 
                            ? 'bg-emerald-50 text-emerald-600 border-emerald-200 hover:bg-emerald-100' 
                            : 'bg-slate-50 text-slate-600 border-slate-200 hover:bg-rose-50 hover:text-rose-600'
                        }`}
-                       title={restaurant.account_status === 'SUSPENDED' ? 'Activate Store' : 'Suspend Store'}
+                       title={isInactive ? 'Activate Store' : 'Suspend Store'}
                      >
-                        {restaurant.account_status === 'SUSPENDED' ? <Power size={14}/> : <PowerOff size={14}/>}
-                        <span className="text-[10px] uppercase font-black">{restaurant.account_status === 'SUSPENDED' ? 'Activate' : 'Suspend'}</span>
+                        {isInactive ? <Power size={14}/> : <PowerOff size={14}/>}
+                        <span className="text-[10px] uppercase font-black">{isInactive ? 'Activate' : 'Suspend'}</span>
                      </button>
                   </div>
 
@@ -344,7 +392,8 @@ export default function Restaurants({ locations = [] }) {
                   </button>
                </div>
             </div>
-         ))}
+            );
+         })}
       </div>
 
       {/* ONBOARD MODAL */}

@@ -1,6 +1,6 @@
 import React, { useState, useEffect, useRef, useCallback } from 'react';
 import { 
-  Phone, Search, DollarSign, Loader2, Bike, 
+  Phone, Search, DollarSign, Loader2, Bike, Mail,
   Wallet, Pencil, Banknote, Download, Trash2, X, Check, PauseCircle,
   MapPin, Shield, ChevronRight, Filter, AlertOctagon, Plus, Car, AlertTriangle
 } from 'lucide-react';
@@ -43,21 +43,43 @@ export default function Riders({ locations = [] }) {
   const fetchRiders = useCallback(async () => {
     try {
       const token = localStorage.getItem('token');
-      const res = await fetch(`${API_URL}/admin/riders`, { headers: { 'Authorization': `Bearer ${token}` } });
+      const headers = { 'Authorization': `Bearer ${token}` };
+      const [res, usersRes] = await Promise.all([
+        fetch(`${API_URL}/admin/riders`, { headers }),
+        fetch(`${API_URL}/admin/users`, { headers }).catch(() => null),
+      ]);
+
+      const userEmailById = new Map();
+      if (usersRes && usersRes.ok) {
+        const usersPayload = await usersRes.json().catch(() => []);
+        const usersArr = Array.isArray(usersPayload)
+          ? usersPayload
+          : usersPayload?.users || usersPayload?.data || [];
+        usersArr.forEach((u) => {
+          if (u?.id && u?.email) userEmailById.set(String(u.id), u.email);
+        });
+      }
+
       if (!res.ok) {
         toast.error('Could not load rider fleet roster.', 'Sync Failed');
         return;
       }
       const data = await res.json();
-      
-      const cleanData = Array.isArray(data) ? data.map(r => ({
+      const rawList = Array.isArray(data) ? data : data?.riders || [];
+
+      const cleanData = rawList.map(r => ({
           ...r,
-          account_status: r.account_status || 'PENDING',
+          email:
+            r.email ||
+            r.user?.email ||
+            (r.user_id ? userEmailById.get(String(r.user_id)) : '') ||
+            '',
+          account_status: String(r.account_status || 'PENDING').toUpperCase(),
           wallet_balance: Number(r.wallet_balance) || 0,
           commission_rate: Number(r.commission_rate ?? 20),
           zone: r.current_zone || r.zone || defaultZoneName,
           vehicle_type: r.vehicle_type || 'BIKE'
-      })) : [];
+      }));
 
       setRiders(cleanData); 
     } catch (error) { 
@@ -206,7 +228,12 @@ export default function Riders({ locations = [] }) {
   };
 
   const filteredRiders = riders.filter(r => {
-    const matchesSearch = r.name?.toLowerCase().includes(searchTerm.toLowerCase()) || r.phone?.includes(searchTerm);
+    const q = searchTerm.trim().toLowerCase();
+    const matchesSearch =
+      !q ||
+      r.name?.toLowerCase().includes(q) ||
+      r.phone?.toLowerCase().includes(q) ||
+      r.email?.toLowerCase().includes(q);
     const matchesStatus =
       filterStatus === 'ALL'
         ? true
@@ -274,7 +301,7 @@ export default function Riders({ locations = [] }) {
           <Search className="absolute left-4 top-1/2 -translate-y-1/2 text-slate-300 group-focus-within:text-indigo-600 transition-colors" size={18} />
           <input 
             type="text" 
-            placeholder="Find rider by name or phone..." 
+            placeholder="Find rider by name, email, or phone..." 
             className="pl-12 pr-4 py-3 bg-white border border-slate-200 rounded-xl w-full outline-none focus:border-indigo-500 font-bold text-slate-700 text-sm transition-all shadow-sm min-h-[44px]" 
             value={searchTerm} 
             onChange={(e) => setSearchTerm(e.target.value)} 
@@ -312,11 +339,16 @@ export default function Riders({ locations = [] }) {
                   <div className="w-10 h-10 rounded-xl bg-indigo-50 text-indigo-600 flex items-center justify-center font-black">
                     {rider.vehicle_type === 'CAR' ? <Car size={20} /> : <Bike size={20} />}
                   </div>
-                  <div>
-                    <h3 className="font-black text-slate-900 text-sm">{rider.name}</h3>
-                    <p className="text-[10px] font-bold text-slate-400 flex items-center gap-1">
-                      <Phone size={10} /> {rider.phone || "No phone"}
+                  <div className="min-w-0">
+                    <h3 className="font-black text-slate-900 text-sm truncate">{rider.name}</h3>
+                    <p className="text-[10px] font-bold text-slate-400 flex items-center gap-1 tabular-nums">
+                      <Phone size={10} className="shrink-0" /> {rider.phone || "No phone"}
                     </p>
+                    {rider.email && (
+                      <p className="text-[10px] font-bold text-indigo-600 flex items-center gap-1 mt-0.5 truncate">
+                        <Mail size={10} className="shrink-0" /> {rider.email}
+                      </p>
+                    )}
                   </div>
                 </div>
                 <span className={`text-[9px] font-black px-2 py-0.5 rounded-full uppercase tracking-wider ${

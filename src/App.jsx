@@ -77,12 +77,13 @@ export default function App() {
   // 🛠️ HELPER: Normalize Roles
   const normalizeUser = (userData, token) => {
     if (!userData) return null;
+    const raw = String(userData.role || '').toUpperCase();
     let r = userData.role;
-    
+
     // Map Backend Enums to Frontend Keys
-    if (r === 'RESTAURANT') r = 'vendor';
-    if (r === 'RIDER') r = 'rider';
-    if (r === 'ADMIN') r = 'admin';
+    if (raw === 'RESTAURANT' || raw === 'VENDOR') r = 'vendor';
+    if (raw === 'RIDER') r = 'rider';
+    if (raw === 'ADMIN') r = 'admin';
 
     return { ...userData, role: r, token: token || userData.token };
   };

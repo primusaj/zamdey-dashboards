@@ -13,8 +13,7 @@ export const loginSchema = z.object({
     .email('Please enter a valid email address (e.g., name@domain.com)'),
   password: z
     .string()
-    .min(1, 'Password is required')
-    .min(6, 'Password must be at least 6 characters long'),
+    .min(1, 'Password is required'),
 });
 
 export const partnerRegisterStep1Schema = z.object({

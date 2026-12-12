@@ -273,42 +273,58 @@ export default function Login({ onLogin, onOpenPolicy }) {
       const res = await fetch(`${API_URL}/auth/login`, {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({ email: data.email, password: data.password }),
+        body: JSON.stringify({ email: data.email.trim(), password: data.password }),
       });
 
       const resData = await res.json().catch(() => ({}));
+      const userObj = resData.user && typeof resData.user === 'object' ? resData.user : {};
+      const token = resData.token || resData.access_token || userObj.token;
 
-      if (res.ok && resData.token) {
-        localStorage.setItem('token', resData.token);
-        let appRole = 'vendor';
-        if (resData.role === 'ADMIN') appRole = 'admin';
-        if (resData.role === 'RIDER') appRole = 'rider';
+      if (res.ok && token) {
+        const rawRole = String(resData.role || userObj.role || '').toUpperCase();
+        let appRole = '';
+        if (rawRole === 'ADMIN') appRole = 'admin';
+        else if (rawRole === 'RIDER') appRole = 'rider';
+        else if (rawRole === 'RESTAURANT' || rawRole === 'VENDOR') appRole = 'vendor';
 
-        toast.success(`Welcome back, ${resData.name || 'User'}!`, 'Login Successful');
+        if (!appRole) {
+          const msg = 'This account does not have Partner, Rider, or Admin portal access.';
+          setAuthBanner({ type: 'error', message: msg });
+          toast.error(msg, 'Access Restricted');
+          return;
+        }
+
+        localStorage.setItem('token', token);
+        const displayName = resData.name || resData.full_name || userObj.full_name || userObj.name || 'User';
+
+        toast.success(`Welcome back, ${displayName}!`, 'Login Successful');
         onLogin({
-          id: resData._id || resData.id,
-          profile_id: resData.profile_id || null,
-          full_name: resData.name,
-          name: resData.name,
-          email: resData.email,
-          phone: resData.phone,
+          id: resData._id || resData.id || userObj.id || userObj._id,
+          profile_id: resData.profile_id || userObj.profile_id || null,
+          full_name: displayName,
+          name: displayName,
+          email: resData.email || userObj.email || data.email.trim(),
+          phone: resData.phone || userObj.phone || '',
           role: appRole,
-          token: resData.token,
+          token,
         });
       } else {
-        if (res.status === 403 && resData.status === 'PENDING') {
-          const msg = 'Your partner application is still under review by our operations team.';
+        const statusUpper = String(resData.status || resData.account_status || userObj.account_status || '').toUpperCase();
+        const msgLower = String(resData.message || resData.error || '').toLowerCase();
+
+        if (res.status === 403 && (statusUpper === 'PENDING' || msgLower.includes('pending') || msgLower.includes('review'))) {
+          const msg = 'Your partner application is still pending approval. Ask an Admin to click Activate in Approvals, Restaurants, or Riders.';
           setAuthBanner({ type: 'info', message: msg });
           toast.info(msg, 'Account Pending');
-        } else if (res.status === 403 && resData.message?.includes('suspended')) {
+        } else if (res.status === 403 && (statusUpper === 'SUSPENDED' || msgLower.includes('suspend'))) {
           const contactHint = supportSettings?.support_phone
             ? ` Please contact partner support (${supportSettings.support_phone}).`
-            : ' Please contact partner support.';
+            : ' Please contact partner support or ask an Admin to reactivate it.';
           const msg = `This account is currently suspended.${contactHint}`;
           setAuthBanner({ type: 'error', message: msg });
           toast.error(msg, 'Account Suspended');
         } else {
-          const msg = resData.message || 'Invalid email or password. Please verify your credentials.';
+          const msg = resData.message || resData.error || 'Invalid email or password. Please verify your credentials.';
           setAuthBanner({ type: 'error', message: msg });
           toast.error(msg, 'Authentication Failed');
         }
