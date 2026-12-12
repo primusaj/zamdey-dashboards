@@ -1,4 +1,4 @@
-import React, { useState, useEffect, useRef } from 'react';
+import React, { useState, useEffect, useRef, useCallback } from 'react';
 import { useForm } from 'react-hook-form';
 import { zodResolver } from '@hookform/resolvers/zod';
 import { z } from 'zod';
@@ -117,61 +117,87 @@ export default function RestaurantSettings({ zones = [] }) {
     mode: 'onTouched',
   });
 
-  useEffect(() => {
-    const fetchProfile = async () => {
-      try {
-        const token = localStorage.getItem('token');
-        if (!token) {
-          setLoading(false);
-          return;
+  const [logoImgError, setLogoImgError] = useState(false);
+  const [coverImgError, setCoverImgError] = useState(false);
+
+  const formatImageUrl = useCallback((url) => {
+    if (!url || typeof url !== 'string') return null;
+    if (url.startsWith('http') || url.startsWith('data:') || url.startsWith('blob:')) return url;
+    const cleanUrl = url.replace(/\\/g, '/').replace(/^\/+/, '');
+    return `${BASE_URL}/${cleanUrl}`;
+  }, []);
+
+  const applyProfileToState = useCallback(
+    (rawData, preserveFiles = false, fallbackZoneId = '') => {
+      const data = rawData?.profile || rawData?.restaurant || rawData;
+      if (!data || typeof data !== 'object') return;
+
+      setRestaurantName(data.restaurant_name || data.name || 'Mama Put Kitchen');
+      setCommissionRate(data.food_commission_rate ?? data.commission_rate ?? 20);
+      setIsOpen(Boolean(data.is_open));
+
+      reset({
+        slogan: data.slogan || '',
+        description: data.description || '',
+        tags: Array.isArray(data.tags) ? data.tags.join(', ') : (data.tags || ''),
+        operating_hours: data.operating_hours || '08:00 AM - 10:00 PM',
+        prep_time: data.prep_time || '20-30 min',
+        phone: data.phone || '',
+        zone_id: data.zone_id || fallbackZoneId || '',
+        minimum_order_value: data.minimum_order_value ?? 0,
+        momo_provider: String(data.momo_provider || '').toUpperCase().includes('ORANGE') ? 'ORANGE' : 'MTN',
+        momo_number: data.momo_number || '',
+        momo_account_name: data.momo_account_name || '',
+      });
+
+      const logoPath = data.logo_url || data.logo || data.avatar_url;
+      const coverPath = data.cover_image || data.cover_url || data.cover || data.banner_url;
+
+      if (!preserveFiles) {
+        if (logoPath) {
+          setLogoPreview(formatImageUrl(logoPath));
+          setLogoImgError(false);
         }
-
-        const res = await fetch(`${API_URL}/restaurant/profile`, {
-          headers: { 'Authorization': `Bearer ${token}` }
-        });
-
-        if (res.ok) {
-          const data = await res.json();
-          
-          const formatImageUrl = (url) => {
-            if (!url) return null;
-            if (url.startsWith('http')) return url; 
-            const cleanUrl = url.replace(/\\/g, '/').replace(/^\//, '');
-            return `${BASE_URL}/${cleanUrl}`; 
-          };
-
-          setRestaurantName(data.restaurant_name || 'Mama Put Kitchen');
-          setCommissionRate(data.food_commission_rate ?? data.commission_rate ?? 20);
-          setIsOpen(Boolean(data.is_open));
-
-          reset({
-            slogan: data.slogan || '',
-            description: data.description || '',
-            tags: Array.isArray(data.tags) ? data.tags.join(', ') : (data.tags || ''),
-            operating_hours: data.operating_hours || '08:00 AM - 10:00 PM',
-            prep_time: data.prep_time || '20-30 min',
-            phone: data.phone || '',
-            zone_id: data.zone_id || (zones[0]?.id || ''),
-            minimum_order_value: data.minimum_order_value ?? 0,
-            momo_provider: String(data.momo_provider || '').toUpperCase().includes('ORANGE') ? 'ORANGE' : 'MTN',
-            momo_number: data.momo_number || '',
-            momo_account_name: data.momo_account_name || '',
-          });
-          
-          if (data.logo_url) setLogoPreview(formatImageUrl(data.logo_url));
-          if (data.cover_image) setCoverPreview(formatImageUrl(data.cover_image));
-        } else {
-          toast.error('Could not load storefront profile settings.', 'Load Error');
+        if (coverPath) {
+          setCoverPreview(formatImageUrl(coverPath));
+          setCoverImgError(false);
         }
-      } catch (error) {
-        console.error("Settings sync failed:", error);
-        toast.error('Network error loading storefront settings.', 'Connection Error');
-      } finally {
-        setLoading(false);
       }
-    };
+    },
+    [formatImageUrl, reset]
+  );
+
+  const fetchProfile = useCallback(async () => {
+    try {
+      const token = localStorage.getItem('token');
+      if (!token) {
+        setLoading(false);
+        return;
+      }
+
+      const res = await fetch(`${API_URL}/restaurant/profile`, {
+        headers: { Authorization: `Bearer ${token}` },
+        cache: 'no-store',
+      });
+
+      if (res.ok) {
+        const data = await res.json();
+        applyProfileToState(data, false, zones[0]?.id || '');
+      } else {
+        toast.error('Could not load storefront profile settings.', 'Load Error');
+      }
+    } catch (error) {
+      console.error('Settings sync failed:', error);
+      toast.error('Network error loading storefront settings.', 'Connection Error');
+    } finally {
+      setLoading(false);
+    }
+  }, [applyProfileToState, toast, zones]);
+
+  useEffect(() => {
     fetchProfile();
-  }, [reset, toast, zones]);
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, []);
 
   // Handle Local File Selection & Preview Generation
   const handleImageChange = (e, type) => {
@@ -192,10 +218,12 @@ export default function RestaurantSettings({ zones = [] }) {
     
     if (type === 'logo') {
       setLogoPreview(previewUrl);
+      setLogoImgError(false);
       setLogoFile(file);
       toast.info('Logo updated in preview. Click "Publish Storefront" to save.', 'New Logo Selected');
     } else {
       setCoverPreview(previewUrl);
+      setCoverImgError(false);
       setCoverFile(file);
       toast.info('Cover banner updated in preview. Click "Publish Storefront" to save.', 'New Cover Selected');
     }
@@ -237,6 +265,10 @@ export default function RestaurantSettings({ zones = [] }) {
 
       const resData = await res.json().catch(() => ({}));
       if (res.ok) {
+        setLogoFile(null);
+        setCoverFile(null);
+        applyProfileToState(resData, false, values.zone_id);
+        await fetchProfile();
         toast.success("Storefront settings and profile branding updated successfully!", "Settings Published");
       } else {
         toast.error(resData.message || resData.error || "Failed to save storefront settings.", "Save Failed");
@@ -297,10 +329,15 @@ export default function RestaurantSettings({ zones = [] }) {
       
       {/* 🖼️ LIVE PREVIEW HERO BANNER */}
       <div className="relative w-full h-48 sm:h-64 md:h-80 bg-slate-100 rounded-b-2xl sm:rounded-b-[40px] shadow-sm mb-12 sm:mb-16 overflow-visible group">
-        {coverPreview ? (
-          <img src={coverPreview} alt="Cover" className="w-full h-full object-cover rounded-b-2xl sm:rounded-b-[40px]" />
+        {coverPreview && !coverImgError ? (
+          <img
+            src={coverPreview}
+            alt="Cover"
+            onError={() => setCoverImgError(true)}
+            className="w-full h-full object-cover rounded-b-2xl sm:rounded-b-[40px]"
+          />
         ) : (
-          <div className="w-full h-full flex flex-col items-center justify-center text-slate-400 bg-gradient-to-br from-slate-100 to-slate-200">
+          <div className="w-full h-full flex flex-col items-center justify-center text-slate-400 bg-gradient-to-br from-slate-100 to-slate-200 rounded-b-2xl sm:rounded-b-[40px]">
             <UploadCloud size={40} className="mb-2 opacity-50 sm:w-12 sm:h-12" />
             <span className="font-bold tracking-widest uppercase text-xs">No Cover Image</span>
           </div>
@@ -322,8 +359,13 @@ export default function RestaurantSettings({ zones = [] }) {
         <div className="absolute -bottom-10 sm:-bottom-12 left-4 sm:left-8 md:left-12">
           <div className="relative group/logo">
             <div className="w-24 h-24 sm:w-32 sm:h-32 md:w-40 md:h-40 rounded-full border-4 border-white bg-slate-200 shadow-xl overflow-hidden flex items-center justify-center">
-              {logoPreview ? (
-                <img src={logoPreview} alt="Logo" className="w-full h-full object-cover" />
+              {logoPreview && !logoImgError ? (
+                <img
+                  src={logoPreview}
+                  alt="Logo"
+                  onError={() => setLogoImgError(true)}
+                  className="w-full h-full object-cover"
+                />
               ) : (
                 <Store size={32} className="text-slate-400 sm:w-10 sm:h-10" />
               )}

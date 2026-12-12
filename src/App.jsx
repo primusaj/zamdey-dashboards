@@ -1,6 +1,6 @@
 import React, { useState, useEffect } from 'react';
 import { 
-  LayoutDashboard, UtensilsCrossed, ChefHat, 
+  LayoutDashboard, ChefHat, 
   ShoppingBag, Settings as SettingsIcon, Bike, Wallet 
 } from 'lucide-react';
 
@@ -32,7 +32,6 @@ import RestaurantDashboard from './views/restaurant/Dashboard';
 import Inventory from './views/restaurant/Inventory';
 import RestaurantSettings from './views/restaurant/Settings'; 
 import Sales from './views/restaurant/Sales';
-import Kitchen from './views/restaurant/Kitchen'; 
 
 // --- RIDER VIEWS ---
 import RiderDashboard from './views/rider/RiderDashboard';
@@ -87,6 +86,7 @@ export default function App() {
       const saved = localStorage.getItem('zamdey_last_view');
       if (saved === 'Reassignment') return 'Operations';
       if (saved === 'Payroll') return 'Finances';
+      if (saved === 'Kitchen') return 'Dashboard';
       return saved || 'Dashboard';
   });
   const [mobileMenuOpen, setMobileMenuOpen] = useState(false);
@@ -264,7 +264,6 @@ export default function App() {
         case 'Dashboard': return <RestaurantDashboard restaurantName={identity} user={user} zones={locations} />;
         case 'Inventory': return <Inventory restaurantName={identity} user={user} />;
         case 'Sales':     return <Sales restaurantName={identity} restaurants={restaurantsList} user={user} onNavigateSettings={() => setActiveView('Settings')} />;
-        case 'Kitchen':   return <Kitchen restaurantName={identity} user={user} zones={locations} />;
         case 'Settings':  return <RestaurantSettings restaurantName={identity} zones={locations} user={user} />;
         default:          return <RestaurantDashboard restaurantName={identity} user={user} zones={locations} />;
       }
@@ -281,7 +280,7 @@ export default function App() {
         case 'Restaurants':  return <Restaurants locations={locations} restaurants={restaurantsList} />;
         case 'Finances':     return <Finances restaurants={restaurantsList} />;
         case 'Customers':    return <Customers />;
-        case 'Complaints':   return <Complaints />;
+        case 'Complaints':   return <Complaints platformSettings={platformSettings} />;
         case 'Settings':     return (
                                <AdminSettings
                                  platformSettings={platformSettings}
@@ -355,8 +354,7 @@ export default function App() {
             className="fixed bottom-0 left-0 right-0 bg-white/95 backdrop-blur-md border-t border-slate-200 z-40 flex justify-around items-center h-16 px-1 lg:hidden shadow-[0_-4px_20px_rgba(0,0,0,0.05)]"
           >
             {[
-              { name: 'Dashboard', icon: <LayoutDashboard size={18} />, label: 'Overview' },
-              { name: 'Kitchen', icon: <UtensilsCrossed size={18} />, label: 'Kitchen' },
+              { name: 'Dashboard', icon: <LayoutDashboard size={18} />, label: 'Kitchen' },
               { name: 'Inventory', icon: <ChefHat size={18} />, label: 'Menu' },
               { name: 'Sales', icon: <ShoppingBag size={18} />, label: 'Sales' },
               { name: 'Settings', icon: <SettingsIcon size={18} />, label: 'Settings' },

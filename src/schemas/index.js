@@ -125,7 +125,6 @@ export const menuItemSchema = z.object({
   image: z
     .string()
     .trim()
-    .url('Must be a valid web URL (e.g., https://...)')
     .optional()
     .or(z.literal('')),
   is_available: z.boolean().default(true),

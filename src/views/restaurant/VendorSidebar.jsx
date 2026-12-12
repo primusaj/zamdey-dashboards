@@ -1,7 +1,7 @@
 import React, { useState, useEffect } from 'react';
 import { 
   LayoutDashboard, ShoppingBag, Settings, 
-  ChefHat, UtensilsCrossed, LogOut, AlertCircle, X, Phone, MessageCircle 
+  ChefHat, LogOut, AlertCircle, X, Phone, MessageCircle 
 } from 'lucide-react';
 
 import { fetchPlatformSettings, getWhatsAppHref } from '../../config';
@@ -12,7 +12,6 @@ export default function VendorSidebar({ activeView, setActiveView, platformSetti
 
   const menuItems = [
     { name: 'Dashboard', icon: <LayoutDashboard size={20} /> },
-    { name: 'Kitchen', icon: <UtensilsCrossed size={20} /> },
     { name: 'Inventory', icon: <ChefHat size={20} /> },
     { name: 'Sales', icon: <ShoppingBag size={20} /> },
     { name: 'Settings', icon: <Settings size={20} /> },

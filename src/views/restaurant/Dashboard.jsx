@@ -273,7 +273,7 @@ export default function RestaurantDashboard({ restaurantName }) {
     };
 
     setupSocket();
-    const interval = setInterval(fetchDashboard, 10000);
+    const interval = setInterval(fetchDashboard, 5000);
 
     return () => {
       mounted = false;
