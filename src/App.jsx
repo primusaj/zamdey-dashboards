@@ -6,6 +6,7 @@ import {
 
 // --- CORE COMPONENTS ---
 import Login from './views/Login'; 
+import PolicyPage from './views/PolicyPage';
 import Sidebar from './components/Sidebar';
 import Header from './components/Header';
 
@@ -50,6 +51,27 @@ import {
   normalizePlatformSettings,
 } from './config';
 
+function resolvePublicPolicySection() {
+  if (typeof window === 'undefined') return null;
+  const rawPath = window.location.pathname.toLowerCase().replace(/\/+$/, '');
+  const rawHash = window.location.hash.toLowerCase().replace(/^#/, '').replace(/\/+$/, '');
+  const target = rawPath && rawPath !== '/' ? rawPath : rawHash;
+
+  if (target === '/privacy-policy' || target === '/policy' || target === '/privacy') {
+    return 'data-collected';
+  }
+  if (target === '/terms' || target === '/terms-of-service') {
+    return 'terms';
+  }
+  if (target === '/account-deletion' || target === '/delete-account') {
+    return 'account-deletion';
+  }
+  if (target === '/support' || target === '/contact') {
+    return 'support';
+  }
+  return null;
+}
+
 export default function App() {
   
   // 🛠️ HELPER: Normalize Roles
@@ -90,6 +112,35 @@ export default function App() {
       return saved || 'Dashboard';
   });
   const [mobileMenuOpen, setMobileMenuOpen] = useState(false);
+  const [policySection, setPolicySection] = useState(() => resolvePublicPolicySection());
+
+  useEffect(() => {
+    const syncPublicRoute = () => {
+      setPolicySection(resolvePublicPolicySection());
+    };
+    window.addEventListener('popstate', syncPublicRoute);
+    window.addEventListener('hashchange', syncPublicRoute);
+    return () => {
+      window.removeEventListener('popstate', syncPublicRoute);
+      window.removeEventListener('hashchange', syncPublicRoute);
+    };
+  }, []);
+
+  const openPolicyPage = (section = 'data-collected', path = '/privacy-policy') => {
+    if (typeof window !== 'undefined') {
+      window.history.pushState({}, '', path);
+    }
+    setPolicySection(section);
+    window.scrollTo({ top: 0, behavior: 'auto' });
+  };
+
+  const closePolicyPage = () => {
+    if (typeof window !== 'undefined') {
+      window.history.pushState({}, '', '/');
+    }
+    setPolicySection(null);
+    window.scrollTo({ top: 0, behavior: 'auto' });
+  };
 
   // 🌍 GLOBAL STATE
   const [locations, setLocations] = useState(DEFAULT_ZONES);
@@ -238,9 +289,19 @@ export default function App() {
       setActiveView('Dashboard');
   };
 
+  if (policySection) {
+    return (
+      <PolicyPage
+        initialSection={policySection}
+        isAuthenticated={Boolean(user)}
+        onBackToPortal={closePolicyPage}
+      />
+    );
+  }
+
   // 🛑 GUARD
   if (!user) {
-    return <Login onLogin={handleLogin} />;
+    return <Login onLogin={handleLogin} onOpenPolicy={openPolicyPage} />;
   }
 
   const { role, full_name, name } = user;

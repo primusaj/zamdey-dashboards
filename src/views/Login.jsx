@@ -56,7 +56,7 @@ function formatBytes(bytes) {
   return `${(bytes / (1024 * 1024)).toFixed(1)} MB`;
 }
 
-export default function Login({ onLogin }) {
+export default function Login({ onLogin, onOpenPolicy }) {
   const toast = useToast();
   const prefersReducedMotion = useReducedMotion();
 
@@ -757,6 +757,35 @@ export default function Login({ onLogin }) {
                     </>
                   )}
                 </button>
+                <p className="text-[11px] text-center text-slate-500 pt-1">
+                  By signing in, you agree to Zamdey&apos;s{' '}
+                  <a
+                    href="/privacy-policy"
+                    onClick={(e) => {
+                      if (onOpenPolicy) {
+                        e.preventDefault();
+                        onOpenPolicy('data-collected', '/privacy-policy');
+                      }
+                    }}
+                    className="text-slate-700 font-medium hover:text-indigo-700 hover:underline"
+                  >
+                    Privacy Policy
+                  </a>{' '}
+                  and{' '}
+                  <a
+                    href="/terms"
+                    onClick={(e) => {
+                      if (onOpenPolicy) {
+                        e.preventDefault();
+                        onOpenPolicy('terms', '/terms');
+                      }
+                    }}
+                    className="text-slate-700 font-medium hover:text-indigo-700 hover:underline"
+                  >
+                    Terms of Service
+                  </a>
+                  .
+                </p>
               </motion.form>
             ) : (
               /* REGISTRATION VIEW */
@@ -1152,6 +1181,36 @@ export default function Login({ onLogin }) {
                           {role === 'RIDER' &&
                             renderFileDropzone('drivingLicense', 'Valid Driving License')}
                         </div>
+
+                        <p className="text-[11px] text-slate-500 leading-relaxed pt-1">
+                          By submitting your partner application, you agree to Zamdey&apos;s{' '}
+                          <a
+                            href="/privacy-policy"
+                            onClick={(e) => {
+                              if (onOpenPolicy) {
+                                e.preventDefault();
+                                onOpenPolicy('data-collected', '/privacy-policy');
+                              }
+                            }}
+                            className="text-indigo-700 font-semibold hover:underline"
+                          >
+                            Privacy Policy
+                          </a>{' '}
+                          and{' '}
+                          <a
+                            href="/terms"
+                            onClick={(e) => {
+                              if (onOpenPolicy) {
+                                e.preventDefault();
+                                onOpenPolicy('terms', '/terms');
+                              }
+                            }}
+                            className="text-indigo-700 font-semibold hover:underline"
+                          >
+                            Terms of Service
+                          </a>
+                          .
+                        </p>
                       </motion.div>
                     )}
                   </AnimatePresence>
@@ -1218,7 +1277,22 @@ export default function Login({ onLogin }) {
 
         {/* Quiet Footer */}
         <div className="w-full max-w-md mx-auto pt-4 mt-4 md:mt-0 border-t border-slate-100 flex flex-wrap items-center justify-between gap-2 text-xs text-slate-400 pb-[max(0.25rem,env(safe-area-inset-bottom))] md:pb-0">
-          <span>Zamdey Operations</span>
+          <div className="flex items-center gap-2">
+            <span>Zamdey Operations</span>
+            <span aria-hidden="true">·</span>
+            <a
+              href="/privacy-policy"
+              onClick={(e) => {
+                if (onOpenPolicy) {
+                  e.preventDefault();
+                  onOpenPolicy('data-collected', '/privacy-policy');
+                }
+              }}
+              className="text-slate-600 hover:text-indigo-700 font-medium hover:underline"
+            >
+              Privacy &amp; Terms
+            </a>
+          </div>
           {supportSettings?.support_phone || supportSettings?.support_whatsapp ? (
             <div className="flex items-center gap-3">
               {supportSettings.support_phone && (
