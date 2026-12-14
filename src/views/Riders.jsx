@@ -1,8 +1,27 @@
-import React, { useState, useEffect, useRef, useCallback } from 'react';
-import { 
-  Phone, Search, DollarSign, Loader2, Bike, Mail,
-  Wallet, Pencil, Banknote, Download, Trash2, X, Check, PauseCircle,
-  MapPin, Shield, ChevronRight, Filter, AlertOctagon, Plus, Car, AlertTriangle
+import React, { useState, useEffect, useRef, useCallback, useMemo } from 'react';
+import {
+  Phone,
+  Search,
+  Loader2,
+  Bike,
+  Mail,
+  Wallet,
+  Pencil,
+  Banknote,
+  Download,
+  Trash2,
+  X,
+  PauseCircle,
+  MapPin,
+  ChevronRight,
+  ChevronLeft,
+  AlertOctagon,
+  Plus,
+  Car,
+  AlertTriangle,
+  RefreshCw,
+  Percent,
+  CheckCircle2,
 } from 'lucide-react';
 import { useForm } from 'react-hook-form';
 import { zodResolver } from '@hookform/resolvers/zod';
@@ -10,24 +29,290 @@ import { useToast } from '../context/ToastContext';
 import { riderFormSchema, riderContractSchema } from '../schemas';
 import { FormError, FormLabel } from '../components/FormField';
 import SingleRiderPayoutModal from '../components/SingleRiderPayoutModal';
-
 import { API_URL, DEFAULT_ZONES } from '../config';
 
-const StatWidget = ({ label, value, sub, color }) => (
-  <div className="bg-white p-4 rounded-2xl border border-slate-100 shadow-sm flex flex-col min-w-[160px]">
-    <span className="text-[10px] font-black uppercase text-slate-400 tracking-widest mb-1">{label}</span>
-    <span className={`text-2xl font-black ${color}`}>{value}</span>
-    {sub && <span className="text-xs font-bold text-slate-400 mt-1">{sub}</span>}
-  </div>
-);
+function RiderDetailDrawer({
+  rider,
+  processingBatch,
+  onClose,
+  onOpenContract,
+  onPayout,
+  onSuspend,
+  onEmergencyReset,
+  onRequestDelete,
+  onPrev,
+  onNext,
+  hasPrev,
+  hasNext,
+  positionLabel,
+}) {
+  useEffect(() => {
+    const onKeyDown = (e) => {
+      if (e.key === 'Escape') onClose();
+    };
+    window.addEventListener('keydown', onKeyDown);
+    return () => window.removeEventListener('keydown', onKeyDown);
+  }, [onClose]);
+
+  if (!rider) return null;
+
+  const isPendingOrSuspended =
+    rider.account_status === 'PENDING' || rider.account_status === 'SUSPENDED';
+  const walletDue = Math.round(Number(rider.wallet_balance) || 0);
+
+  return (
+    <div
+      className="fixed inset-0 z-[90] flex justify-end bg-slate-950/40 backdrop-blur-[1px]"
+      onClick={onClose}
+    >
+      <aside
+        role="dialog"
+        aria-modal="true"
+        aria-label={`Details for ${rider.name}`}
+        className="w-full max-w-xl bg-white h-full border-l border-slate-200 flex flex-col shadow-2xl"
+        onClick={(e) => e.stopPropagation()}
+      >
+        {/* Top Bar */}
+        <div className="px-6 py-4 border-b border-slate-200 flex items-center justify-between gap-4 shrink-0">
+          <div className="flex items-center gap-3 min-w-0">
+            <div className="w-10 h-10 rounded-xl bg-indigo-50 text-indigo-700 border border-indigo-200 flex items-center justify-center shrink-0">
+              {rider.vehicle_type === 'CAR' ? <Car size={18} /> : <Bike size={18} />}
+            </div>
+            <div className="min-w-0">
+              <h2 className="text-base font-bold text-slate-900 truncate leading-tight">
+                {rider.name}
+              </h2>
+              <p className="text-xs text-slate-500 mt-0.5 truncate">
+                <span>{rider.vehicle_type === 'CAR' ? 'Car / Van' : 'Motorcycle'}</span>
+                <span aria-hidden="true"> · </span>
+                <span
+                  className={
+                    rider.account_status === 'ACTIVE'
+                      ? 'text-emerald-700 font-medium'
+                      : rider.account_status === 'PENDING'
+                        ? 'text-amber-700 font-medium'
+                        : 'text-rose-700 font-medium'
+                  }
+                >
+                  {rider.account_status === 'ACTIVE'
+                    ? 'Active Courier'
+                    : rider.account_status === 'PENDING'
+                      ? 'Pending Approval'
+                      : 'Suspended'}
+                </span>
+                {rider.is_busy && (
+                  <>
+                    <span aria-hidden="true"> · </span>
+                    <span className="text-rose-700 font-medium">Locked on mission</span>
+                  </>
+                )}
+                {positionLabel && (
+                  <>
+                    <span aria-hidden="true"> · </span>
+                    <span className="tabular-nums">{positionLabel}</span>
+                  </>
+                )}
+              </p>
+            </div>
+          </div>
+
+          <div className="flex items-center gap-1.5 shrink-0">
+            <button
+              type="button"
+              onClick={onPrev}
+              disabled={!hasPrev}
+              aria-label="Previous rider"
+              className="p-2 rounded-lg border border-slate-200 text-slate-600 hover:bg-slate-50 disabled:opacity-35 disabled:cursor-not-allowed transition-colors cursor-pointer"
+            >
+              <ChevronLeft size={16} />
+            </button>
+            <button
+              type="button"
+              onClick={onNext}
+              disabled={!hasNext}
+              aria-label="Next rider"
+              className="p-2 rounded-lg border border-slate-200 text-slate-600 hover:bg-slate-50 disabled:opacity-35 disabled:cursor-not-allowed transition-colors cursor-pointer"
+            >
+              <ChevronRight size={16} />
+            </button>
+            <button
+              type="button"
+              onClick={onClose}
+              aria-label="Close rider details"
+              className="p-2 rounded-lg text-slate-500 hover:text-slate-900 hover:bg-slate-100 transition-colors cursor-pointer ml-1"
+            >
+              <X size={18} />
+            </button>
+          </div>
+        </div>
+
+        {/* Body */}
+        <div className="flex-1 overflow-y-auto divide-y divide-slate-100">
+          <section className="px-6 py-5 space-y-4">
+            <h3 className="text-xs font-semibold uppercase tracking-wider text-slate-500">
+              Courier Profile
+            </h3>
+            <dl className="grid grid-cols-1 sm:grid-cols-2 gap-x-6 gap-y-4 text-sm">
+              <div>
+                <dt className="text-xs text-slate-500 flex items-center gap-1.5">
+                  <Phone size={13} className="text-slate-400" />
+                  Phone Number
+                </dt>
+                <dd className="font-semibold text-slate-900 mt-1 tabular-nums">
+                  {rider.phone || 'Not provided'}
+                </dd>
+              </div>
+
+              <div>
+                <dt className="text-xs text-slate-500 flex items-center gap-1.5">
+                  <Mail size={13} className="text-slate-400" />
+                  Email Address
+                </dt>
+                <dd className="font-medium text-slate-800 mt-1 break-all">
+                  {rider.email || 'Not provided'}
+                </dd>
+              </div>
+
+              <div>
+                <dt className="text-xs text-slate-500 flex items-center gap-1.5">
+                  <MapPin size={13} className="text-slate-400" />
+                  Operating Zone
+                </dt>
+                <dd className="font-semibold text-slate-900 mt-1">{rider.zone}</dd>
+              </div>
+
+              <div>
+                <dt className="text-xs text-slate-500 flex items-center gap-1.5">
+                  <Percent size={13} className="text-slate-400" />
+                  Commission Rate
+                </dt>
+                <dd className="font-semibold text-indigo-700 mt-1 tabular-nums">
+                  {rider.commission_rate}%
+                </dd>
+              </div>
+            </dl>
+          </section>
+
+          <section className="px-6 py-5 space-y-4">
+            <div className="flex items-center justify-between">
+              <h3 className="text-xs font-semibold uppercase tracking-wider text-slate-500 flex items-center gap-1.5">
+                <Wallet size={13} className="text-slate-400" />
+                Wallet &amp; Payout Details
+              </h3>
+              {walletDue > 0 && (
+                <button
+                  type="button"
+                  disabled={processingBatch}
+                  onClick={() => onPayout(rider)}
+                  className="px-3 py-1.5 rounded-lg bg-emerald-600 hover:bg-emerald-700 text-white text-xs font-semibold flex items-center gap-1.5 cursor-pointer disabled:opacity-50"
+                >
+                  <Banknote size={13} /> Disburse Payout
+                </button>
+              )}
+            </div>
+
+            <dl className="grid grid-cols-1 sm:grid-cols-2 gap-4 bg-slate-50 border border-slate-200/80 rounded-xl p-4 text-sm">
+              <div>
+                <dt className="text-xs text-slate-500">Wallet Due</dt>
+                <dd className="text-xl font-bold text-slate-900 tabular-nums mt-0.5">
+                  {walletDue.toLocaleString()} XAF
+                </dd>
+              </div>
+              <div>
+                <dt className="text-xs text-slate-500">MoMo Account</dt>
+                <dd className="font-semibold text-slate-900 mt-1 tabular-nums">
+                  {rider.momo_number ? (
+                    <span>
+                      {rider.momo_provider || 'MoMo'} · {rider.momo_number}
+                    </span>
+                  ) : (
+                    <span className="text-amber-700 inline-flex items-center gap-1">
+                      <AlertTriangle size={13} /> Not configured
+                    </span>
+                  )}
+                </dd>
+              </div>
+            </dl>
+          </section>
+
+          {rider.account_status === 'ACTIVE' && rider.is_busy && (
+            <section className="px-6 py-5 space-y-3">
+              <h3 className="text-xs font-semibold uppercase tracking-wider text-rose-700">
+                Assignment Lock Override
+              </h3>
+              <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3 bg-rose-50 border border-rose-200 rounded-xl p-4">
+                <p className="text-xs text-rose-800">
+                  This courier currently has an active assignment lock. Reset only if an order
+                  got stuck.
+                </p>
+                <button
+                  type="button"
+                  onClick={() => onEmergencyReset(rider)}
+                  className="px-3.5 py-2 rounded-lg bg-rose-600 hover:bg-rose-700 text-white text-xs font-semibold flex items-center gap-1.5 whitespace-nowrap shrink-0 cursor-pointer"
+                >
+                  <AlertOctagon size={14} /> Emergency Unlock
+                </button>
+              </div>
+            </section>
+          )}
+        </div>
+
+        {/* Footer Actions */}
+        <div className="px-6 py-4 border-t border-slate-200 bg-slate-50/90 flex flex-wrap items-center justify-between gap-2.5 shrink-0">
+          <div className="flex items-center gap-2">
+            <button
+              type="button"
+              onClick={() => onRequestDelete(rider)}
+              className="px-3.5 py-2.5 rounded-xl bg-white border border-rose-200 text-rose-600 hover:bg-rose-50 text-xs font-semibold flex items-center gap-1.5 min-h-[42px] whitespace-nowrap cursor-pointer transition-colors"
+            >
+              <Trash2 size={14} /> Remove
+            </button>
+
+            {rider.account_status === 'ACTIVE' && (
+              <button
+                type="button"
+                onClick={() => onSuspend(rider)}
+                className="px-3.5 py-2.5 rounded-xl bg-white border border-slate-200 text-slate-700 hover:bg-amber-50 hover:text-amber-700 hover:border-amber-200 text-xs font-semibold flex items-center gap-1.5 min-h-[42px] whitespace-nowrap cursor-pointer transition-colors"
+              >
+                <PauseCircle size={14} /> Suspend
+              </button>
+            )}
+          </div>
+
+          <div className="flex items-center gap-2">
+            <button
+              type="button"
+              onClick={() => onOpenContract(rider, 'EDIT')}
+              className="px-4 py-2.5 rounded-xl bg-white border border-slate-200 text-slate-800 hover:border-indigo-500 hover:text-indigo-600 text-xs font-semibold flex items-center gap-1.5 min-h-[42px] whitespace-nowrap cursor-pointer transition-colors"
+            >
+              <Pencil size={14} /> Edit Contract
+            </button>
+
+            {isPendingOrSuspended && (
+              <button
+                type="button"
+                onClick={() => onOpenContract(rider, 'APPROVE')}
+                className="px-4 py-2.5 rounded-xl bg-emerald-600 hover:bg-emerald-700 text-white text-xs font-semibold flex items-center gap-1.5 min-h-[42px] whitespace-nowrap cursor-pointer transition-colors"
+              >
+                <CheckCircle2 size={14} /> Activate
+              </button>
+            )}
+          </div>
+        </div>
+      </aside>
+    </div>
+  );
+}
 
 export default function Riders({ locations = [] }) {
   const toast = useToast();
   const [riders, setRiders] = useState([]);
   const [loading, setLoading] = useState(true);
+  const [refreshing, setRefreshing] = useState(false);
   const [searchTerm, setSearchTerm] = useState('');
-  const [filterStatus, setFilterStatus] = useState('ALL'); 
-  
+  const [filterStatus, setFilterStatus] = useState('ALL');
+
+  const [inspectedRiderId, setInspectedRiderId] = useState(null);
   const [selectedRider, setSelectedRider] = useState(null);
   const [isContractModalOpen, setIsContractModalOpen] = useState(false);
   const [contractModalType, setContractModalType] = useState('APPROVE');
@@ -38,36 +323,38 @@ export default function Riders({ locations = [] }) {
   const [deleteTargetRider, setDeleteTargetRider] = useState(null);
   const batchInFlightRef = useRef(false);
 
-  const defaultZoneName = locations[0]?.name || "Douala - Akwa";
+  const defaultZoneName = locations[0]?.name || 'Douala - Akwa';
 
-  const fetchRiders = useCallback(async () => {
-    try {
-      const token = localStorage.getItem('token');
-      const headers = { 'Authorization': `Bearer ${token}` };
-      const [res, usersRes] = await Promise.all([
-        fetch(`${API_URL}/admin/riders`, { headers }),
-        fetch(`${API_URL}/admin/users`, { headers }).catch(() => null),
-      ]);
+  const fetchRiders = useCallback(
+    async (manual = false) => {
+      if (manual) setRefreshing(true);
+      try {
+        const token = localStorage.getItem('token');
+        const headers = { Authorization: `Bearer ${token}` };
+        const [res, usersRes] = await Promise.all([
+          fetch(`${API_URL}/admin/riders`, { headers }),
+          fetch(`${API_URL}/admin/users`, { headers }).catch(() => null),
+        ]);
 
-      const userEmailById = new Map();
-      if (usersRes && usersRes.ok) {
-        const usersPayload = await usersRes.json().catch(() => []);
-        const usersArr = Array.isArray(usersPayload)
-          ? usersPayload
-          : usersPayload?.users || usersPayload?.data || [];
-        usersArr.forEach((u) => {
-          if (u?.id && u?.email) userEmailById.set(String(u.id), u.email);
-        });
-      }
+        const userEmailById = new Map();
+        if (usersRes && usersRes.ok) {
+          const usersPayload = await usersRes.json().catch(() => []);
+          const usersArr = Array.isArray(usersPayload)
+            ? usersPayload
+            : usersPayload?.users || usersPayload?.data || [];
+          usersArr.forEach((u) => {
+            if (u?.id && u?.email) userEmailById.set(String(u.id), u.email);
+          });
+        }
 
-      if (!res.ok) {
-        toast.error('Could not load rider fleet roster.', 'Sync Failed');
-        return;
-      }
-      const data = await res.json();
-      const rawList = Array.isArray(data) ? data : data?.riders || [];
+        if (!res.ok) {
+          toast.error('Could not load rider fleet roster.', 'Sync Failed');
+          return;
+        }
+        const data = await res.json();
+        const rawList = Array.isArray(data) ? data : data?.riders || [];
 
-      const cleanData = rawList.map(r => ({
+        const cleanData = rawList.map((r) => ({
           ...r,
           email:
             r.email ||
@@ -78,36 +365,53 @@ export default function Riders({ locations = [] }) {
           wallet_balance: Number(r.wallet_balance) || 0,
           commission_rate: Number(r.commission_rate ?? 20),
           zone: r.current_zone || r.zone || defaultZoneName,
-          vehicle_type: r.vehicle_type || 'BIKE'
-      }));
+          vehicle_type: r.vehicle_type || 'BIKE',
+        }));
 
-      setRiders(cleanData); 
-    } catch (error) { 
-      console.error("Failed to load riders", error);
-      toast.error('Network error loading rider fleet.', 'Connection Error');
-    } finally { 
-      setLoading(false); 
-    }
-  }, [defaultZoneName, toast]);
+        setRiders(cleanData);
+      } catch (error) {
+        console.error('Failed to load riders', error);
+        toast.error('Network error loading rider fleet.', 'Connection Error');
+      } finally {
+        setLoading(false);
+        setRefreshing(false);
+      }
+    },
+    [defaultZoneName, toast]
+  );
 
-  useEffect(() => { fetchRiders(); }, [fetchRiders]);
+  useEffect(() => {
+    fetchRiders(false);
+  }, [fetchRiders]);
 
   const exportToCSV = () => {
     if (riders.length === 0) {
-      toast.info("No rider fleet data to export.", "Empty Fleet");
+      toast.info('No rider fleet data to export.', 'Empty Fleet');
       return;
     }
-    const headers = ["Name", "Phone", "Zone", "Vehicle", "Status", "Wallet Balance", "Commission %"];
-    const rows = riders.map(r => [ r.name, r.phone || "N/A", r.zone, r.vehicle_type || "BIKE", r.account_status, r.wallet_balance, r.commission_rate ]);
-    let csvContent = "data:text/csv;charset=utf-8," + headers.join(",") + "\n" + rows.map(e => e.join(",")).join("\n");
+    const headers = ['Name', 'Phone', 'Zone', 'Vehicle', 'Status', 'Wallet Balance', 'Commission %'];
+    const rows = riders.map((r) => [
+      r.name,
+      r.phone || 'N/A',
+      r.zone,
+      r.vehicle_type || 'BIKE',
+      r.account_status,
+      r.wallet_balance,
+      r.commission_rate,
+    ]);
+    const csvContent =
+      'data:text/csv;charset=utf-8,' +
+      headers.join(',') +
+      '\n' +
+      rows.map((e) => e.join(',')).join('\n');
     const encodedUri = encodeURI(csvContent);
-    const link = document.createElement("a");
-    link.setAttribute("href", encodedUri);
-    link.setAttribute("download", "zamdey_riders_list.csv");
+    const link = document.createElement('a');
+    link.setAttribute('href', encodedUri);
+    link.setAttribute('download', 'zamdey_riders_list.csv');
     document.body.appendChild(link);
     link.click();
     document.body.removeChild(link);
-    toast.success("Rider list exported to CSV.", "Export Done");
+    toast.success('Rider list exported to CSV.', 'Export Done');
   };
 
   const handleDelete = async (rider) => {
@@ -116,12 +420,14 @@ export default function Riders({ locations = [] }) {
       return;
     }
     const prevRiders = [...riders];
-    setRiders(prev => prev.filter(r => r.id !== rider.id));
+    setRiders((prev) => prev.filter((r) => r.id !== rider.id));
+    if (inspectedRiderId === rider.id) setInspectedRiderId(null);
+
     try {
       const token = localStorage.getItem('token');
-      const res = await fetch(`${API_URL}/admin/riders/${rider.id}`, { 
-        method: 'DELETE', 
-        headers: { 'Authorization': `Bearer ${token}` } 
+      const res = await fetch(`${API_URL}/admin/riders/${rider.id}`, {
+        method: 'DELETE',
+        headers: { Authorization: `Bearer ${token}` },
       });
       const data = await res.json().catch(() => ({}));
       if (!res.ok) {
@@ -134,36 +440,38 @@ export default function Riders({ locations = [] }) {
         toast.error(hint, 'Delete Failed');
         return;
       }
-      toast.success(`Rider ${rider.name} deleted from fleet roster.`, "Rider Removed");
+      toast.success(`Rider ${rider.name} deleted from fleet roster.`, 'Rider Removed');
     } catch {
       setRiders(prevRiders);
-      toast.error(`Network error removing ${rider.name}. Please retry.`, "Delete Failed");
+      toast.error(`Network error removing ${rider.name}. Please retry.`, 'Delete Failed');
     }
   };
 
   const handleSuspend = async (rider) => {
     const prevRiders = [...riders];
     const nextStatus = rider.account_status === 'SUSPENDED' ? 'ACTIVE' : 'SUSPENDED';
-    setRiders(prev => prev.map(r => r.id === rider.id ? { ...r, account_status: nextStatus } : r));
+    setRiders((prev) =>
+      prev.map((r) => (r.id === rider.id ? { ...r, account_status: nextStatus } : r))
+    );
 
     try {
       const token = localStorage.getItem('token');
       const res = await fetch(`${API_URL}/admin/approvals/suspend`, {
         method: 'POST',
-        headers: { 'Content-Type': 'application/json', 'Authorization': `Bearer ${token}` },
-        body: JSON.stringify({ profile_id: rider.id, type: 'RIDER' })
+        headers: { 'Content-Type': 'application/json', Authorization: `Bearer ${token}` },
+        body: JSON.stringify({ profile_id: rider.id, type: 'RIDER' }),
       });
       if (!res.ok) throw new Error('Suspend failed');
-      toast.info(`Rider ${rider.name} status updated to ${nextStatus}.`, "Status Updated");
+      toast.info(`Rider ${rider.name} status updated to ${nextStatus}.`, 'Status Updated');
     } catch {
       setRiders(prevRiders);
-      toast.error(`Could not update status for ${rider.name}.`, "Action Failed");
+      toast.error(`Could not update status for ${rider.name}.`, 'Action Failed');
     }
   };
 
   const handlePayout = (rider) => {
     if ((Number(rider.wallet_balance) || 0) <= 0) {
-      toast.info(`Rider ${rider.name} has zero pending wallet balance.`, "No Balance Due");
+      toast.info(`Rider ${rider.name} has zero pending wallet balance.`, 'No Balance Due');
       return;
     }
     setPayoutTargetRider(rider);
@@ -172,7 +480,7 @@ export default function Riders({ locations = [] }) {
   const handleBatchPayout = () => {
     const totalDue = riders.reduce((acc, r) => acc + (Number(r.wallet_balance) || 0), 0);
     if (totalDue <= 0) {
-      toast.info("All rider balances are currently settled. No payouts due.", "Fleet Settled");
+      toast.info('All rider balances are currently settled. No payouts due.', 'Fleet Settled');
       return;
     }
     setConfirmBatchOpen(true);
@@ -187,15 +495,15 @@ export default function Riders({ locations = [] }) {
       const token = localStorage.getItem('token');
       const res = await fetch(`${API_URL}/admin/payouts/riders/process`, {
         method: 'POST',
-        headers: { 'Authorization': `Bearer ${token}` }
+        headers: { Authorization: `Bearer ${token}` },
       });
       const data = await res.json().catch(() => ({}));
       if (!res.ok) throw new Error(data.message || data.error || 'Batch payout failed');
-      toast.success(data.message || `Fleet batch payroll processed.`, "Batch Payout Completed");
+      toast.success(data.message || 'Fleet batch payroll processed.', 'Batch Payout Completed');
       setConfirmBatchOpen(false);
-      await fetchRiders();
+      await fetchRiders(false);
     } catch (error) {
-      toast.error(error.message || "Failed to process fleet batch payouts.", "Payout Error");
+      toast.error(error.message || 'Failed to process fleet batch payouts.', 'Payout Error');
     } finally {
       setProcessingBatch(false);
       batchInFlightRef.current = false;
@@ -205,19 +513,25 @@ export default function Riders({ locations = [] }) {
   const handleEmergencyReset = async (rider) => {
     try {
       const token = localStorage.getItem('token');
-      const res = await fetch(`${API_URL}/admin/riders/${rider.id}/reset-lock`, { 
+      const res = await fetch(`${API_URL}/admin/riders/${rider.id}/reset-lock`, {
         method: 'POST',
-        headers: { 'Authorization': `Bearer ${token}` }
+        headers: { Authorization: `Bearer ${token}` },
       });
       const data = await res.json().catch(() => ({}));
       if (!res.ok) {
-        toast.error(data.message || data.error || `Could not clear lock for ${rider.name}.`, "Reset Failed");
+        toast.error(
+          data.message || data.error || `Could not clear lock for ${rider.name}.`,
+          'Reset Failed'
+        );
         return;
       }
-      toast.success(`Active assignment lock cleared for ${rider.name}. Status reset to Available.`, "Lock Overridden");
-      fetchRiders();
+      toast.success(
+        `Active assignment lock cleared for ${rider.name}. Status reset to Available.`,
+        'Lock Overridden'
+      );
+      fetchRiders(false);
     } catch {
-      toast.error(`Network error resetting lock for ${rider.name}.`, "Connection Error");
+      toast.error(`Network error resetting lock for ${rider.name}.`, 'Connection Error');
     }
   };
 
@@ -227,252 +541,440 @@ export default function Riders({ locations = [] }) {
     setIsContractModalOpen(true);
   };
 
-  const filteredRiders = riders.filter(r => {
+  const filteredRiders = useMemo(() => {
     const q = searchTerm.trim().toLowerCase();
-    const matchesSearch =
-      !q ||
-      r.name?.toLowerCase().includes(q) ||
-      r.phone?.toLowerCase().includes(q) ||
-      r.email?.toLowerCase().includes(q);
-    const matchesStatus =
-      filterStatus === 'ALL'
-        ? true
-        : filterStatus === 'DUE'
-          ? (Number(r.wallet_balance) || 0) > 0
-          : r.account_status === filterStatus;
-    return matchesSearch && matchesStatus;
-  });
-  
-  const totalFleetBalance = riders.reduce((acc, r) => acc + (Number(r.wallet_balance) || 0), 0);
-  const duePayoutCount = riders.filter(r => (Number(r.wallet_balance) || 0) > 0).length;
-  const activeCount = riders.filter(r => r.account_status === 'ACTIVE').length;
+    return riders.filter((r) => {
+      const matchesSearch =
+        !q ||
+        r.name?.toLowerCase().includes(q) ||
+        r.phone?.toLowerCase().includes(q) ||
+        r.email?.toLowerCase().includes(q) ||
+        r.zone?.toLowerCase().includes(q) ||
+        r.momo_number?.toLowerCase().includes(q);
+      const matchesStatus =
+        filterStatus === 'ALL'
+          ? true
+          : filterStatus === 'DUE'
+            ? (Number(r.wallet_balance) || 0) > 0
+            : r.account_status === filterStatus;
+      return matchesSearch && matchesStatus;
+    });
+  }, [riders, searchTerm, filterStatus]);
 
-  if (loading) return (
-    <div className="h-96 flex flex-col items-center justify-center space-y-4">
-      <Loader2 className="animate-spin text-slate-300" size={40} />
-      <p className="text-xs font-bold text-slate-400 uppercase tracking-widest">Locating Fleet...</p>
-    </div>
+  const inspectedIndex = useMemo(
+    () => filteredRiders.findIndex((r) => r.id === inspectedRiderId),
+    [filteredRiders, inspectedRiderId]
   );
+  const inspectedRider = inspectedIndex >= 0 ? filteredRiders[inspectedIndex] : null;
+
+  const totalFleetBalance = riders.reduce(
+    (acc, r) => acc + (Number(r.wallet_balance) || 0),
+    0
+  );
+  const duePayoutCount = riders.filter((r) => (Number(r.wallet_balance) || 0) > 0).length;
+  const activeCount = riders.filter((r) => r.account_status === 'ACTIVE').length;
 
   return (
-    <div className="max-w-7xl mx-auto pb-20 font-sans space-y-8 animate-in fade-in duration-500">
-      <div className="flex flex-col xl:flex-row justify-between items-start xl:items-end border-b-2 border-slate-900 pb-6 gap-6">
+    <div className="max-w-7xl mx-auto pb-20 font-sans space-y-6">
+      {/* Header */}
+      <div className="flex flex-col xl:flex-row justify-between items-start xl:items-end border-b border-slate-200 pb-5 gap-4">
         <div>
-          <h1 className="text-2xl sm:text-3xl font-black text-slate-900 tracking-tight italic uppercase">Fleet Command</h1>
-          <p className="text-[10px] text-slate-400 font-bold uppercase tracking-widest mt-2">Managing {riders.length} Active Personnel</p>
+          <h1 className="text-2xl font-bold text-slate-900 tracking-tight normal-case">
+            Fleet Command
+          </h1>
+          <p className="text-sm text-slate-500 mt-1 tabular-nums">
+            <span>{riders.length} personnel</span>
+            <span aria-hidden="true"> · </span>
+            <span className="text-indigo-700 font-medium">{activeCount} active</span>
+            <span aria-hidden="true"> · </span>
+            <span className="text-emerald-700 font-medium">
+              {Math.round(totalFleetBalance).toLocaleString()} XAF pending payouts
+            </span>
+          </p>
         </div>
-        
-        <div className="flex flex-wrap sm:flex-nowrap gap-3 sm:gap-4 w-full xl:w-auto items-stretch sm:items-end">
-          <StatWidget label="Active Riders" value={activeCount} color="text-indigo-600" />
-          <StatWidget label="Pending Payouts" value={`${totalFleetBalance.toLocaleString()}`} sub="XAF" color="text-emerald-500" />
-          <div className="flex flex-col justify-end gap-2 w-full sm:w-auto">
-            <div className="flex gap-2">
-              <button 
+
+        <div className="flex flex-wrap items-center gap-2.5">
+          <button
+            type="button"
+            onClick={() => setIsAddRiderOpen(true)}
+            className="px-4 py-2.5 rounded-xl font-semibold text-white bg-indigo-600 hover:bg-indigo-700 flex items-center justify-center gap-1.5 text-xs min-h-[42px] whitespace-nowrap cursor-pointer transition-colors"
+          >
+            <Plus size={15} /> Add Rider
+          </button>
+
+          <button
+            type="button"
+            onClick={handleBatchPayout}
+            disabled={totalFleetBalance <= 0 || processingBatch}
+            className={`px-4 py-2.5 rounded-xl font-semibold flex items-center justify-center gap-1.5 text-xs min-h-[42px] whitespace-nowrap transition-colors ${
+              totalFleetBalance > 0 && !processingBatch
+                ? 'bg-slate-900 hover:bg-slate-800 text-white cursor-pointer'
+                : 'bg-slate-100 text-slate-400 border border-slate-200 cursor-not-allowed'
+            }`}
+          >
+            <Banknote size={15} /> Pay Fleet
+          </button>
+
+          <button
+            type="button"
+            onClick={exportToCSV}
+            className="px-3.5 py-2.5 rounded-xl bg-white border border-slate-200 text-slate-700 hover:bg-slate-50 text-xs font-semibold flex items-center justify-center gap-1.5 min-h-[42px] whitespace-nowrap cursor-pointer transition-colors"
+          >
+            <Download size={14} /> Export CSV
+          </button>
+
+          <button
+            type="button"
+            onClick={() => fetchRiders(true)}
+            disabled={refreshing || loading}
+            aria-label="Refresh riders"
+            className="px-3 py-2.5 rounded-xl bg-white border border-slate-200 text-slate-700 hover:bg-slate-50 text-xs font-semibold flex items-center justify-center min-h-[42px] cursor-pointer transition-colors disabled:opacity-50"
+          >
+            <RefreshCw size={14} className={refreshing ? 'animate-spin' : ''} />
+          </button>
+        </div>
+      </div>
+
+      {/* Search & Filter Controls */}
+      <div className="flex flex-col lg:flex-row lg:items-center justify-between gap-3">
+        <div className="relative flex-1 max-w-md">
+          <Search
+            className="absolute left-3.5 top-1/2 -translate-y-1/2 text-slate-400 pointer-events-none"
+            size={16}
+          />
+          <input
+            type="text"
+            placeholder="Find rider by name, phone, email, or zone..."
+            value={searchTerm}
+            onChange={(e) => setSearchTerm(e.target.value)}
+            className="pl-10 pr-9 py-2.5 bg-white border border-slate-200 rounded-xl w-full outline-none focus:border-indigo-600 focus:ring-2 focus:ring-indigo-600/15 text-sm text-slate-900 placeholder:text-slate-400 min-h-[42px]"
+          />
+          {searchTerm && (
+            <button
+              type="button"
+              onClick={() => setSearchTerm('')}
+              aria-label="Clear search"
+              className="absolute right-2.5 top-1/2 -translate-y-1/2 p-1 text-slate-400 hover:text-slate-700 cursor-pointer"
+            >
+              <X size={15} />
+            </button>
+          )}
+        </div>
+
+        <div
+          role="tablist"
+          aria-label="Filter riders by status"
+          className="flex items-center p-1 bg-slate-100 rounded-xl border border-slate-200/70 overflow-x-auto"
+        >
+          {[
+            { key: 'ALL', label: 'All' },
+            { key: 'DUE', label: `Due Payouts (${duePayoutCount})` },
+            { key: 'ACTIVE', label: 'Active' },
+            { key: 'PENDING', label: 'Pending' },
+            { key: 'SUSPENDED', label: 'Suspended' },
+          ].map((tab) => {
+            const isActive = filterStatus === tab.key;
+            return (
+              <button
+                key={tab.key}
                 type="button"
-                onClick={() => setIsAddRiderOpen(true)}
-                className="px-4 py-3 rounded-xl font-bold text-white bg-indigo-600 hover:bg-indigo-700 flex items-center justify-center gap-1.5 shadow-lg transition-all text-xs uppercase tracking-wider min-h-[44px] cursor-pointer"
-              >
-                <Plus size={16} /> Add Rider
-              </button>
-              <button 
-                type="button"
-                onClick={handleBatchPayout} 
-                disabled={totalFleetBalance <= 0 || processingBatch} 
-                className={`px-4 py-3 rounded-xl font-bold text-white flex items-center justify-center gap-2 shadow-lg transition-all active:scale-95 text-xs uppercase tracking-wider min-h-[44px] ${
-                  totalFleetBalance > 0 && !processingBatch ? 'bg-slate-900 hover:bg-slate-800 cursor-pointer' : 'bg-slate-200 cursor-not-allowed text-slate-400'
+                role="tab"
+                aria-selected={isActive}
+                onClick={() => setFilterStatus(tab.key)}
+                className={`px-3.5 py-2 rounded-lg text-xs font-semibold transition-colors whitespace-nowrap shrink-0 min-h-[38px] cursor-pointer tabular-nums ${
+                  isActive
+                    ? 'bg-white text-slate-900 shadow-xs'
+                    : 'text-slate-600 hover:text-slate-900'
                 }`}
               >
-                <Banknote size={16} /> Pay Fleet
+                {tab.label}
               </button>
-            </div>
-            <button 
-              type="button"
-              onClick={exportToCSV} 
-              className="text-[10px] font-bold text-slate-400 hover:text-slate-600 flex items-center justify-end gap-1 uppercase tracking-wider cursor-pointer"
-            >
-              <Download size={12} /> Export CSV
-            </button>
-          </div>
+            );
+          })}
         </div>
       </div>
 
-      <div className="flex flex-col md:flex-row gap-4 justify-between">
-        <div className="relative group w-full md:w-96">
-          <Search className="absolute left-4 top-1/2 -translate-y-1/2 text-slate-300 group-focus-within:text-indigo-600 transition-colors" size={18} />
-          <input 
-            type="text" 
-            placeholder="Find rider by name, email, or phone..." 
-            className="pl-12 pr-4 py-3 bg-white border border-slate-200 rounded-xl w-full outline-none focus:border-indigo-500 font-bold text-slate-700 text-sm transition-all shadow-sm min-h-[44px]" 
-            value={searchTerm} 
-            onChange={(e) => setSearchTerm(e.target.value)} 
-          />
-        </div>
-        <div className="flex bg-white p-1 rounded-xl border border-slate-100 shadow-sm overflow-x-auto max-w-full">
-          {[
-            { key: 'ALL', label: 'ALL' },
-            { key: 'DUE', label: `DUE PAYOUTS (${duePayoutCount})` },
-            { key: 'ACTIVE', label: 'ACTIVE' },
-            { key: 'PENDING', label: 'PENDING' },
-            { key: 'SUSPENDED', label: 'SUSPENDED' },
-          ].map(tab => (
-            <button 
-              key={tab.key} 
-              type="button"
-              onClick={() => setFilterStatus(tab.key)} 
-              className={`px-3.5 sm:px-4 py-2 rounded-lg text-[10px] font-black uppercase transition-all whitespace-nowrap min-h-[40px] cursor-pointer ${
-                filterStatus === tab.key ? 'bg-slate-900 text-white shadow-md' : 'text-slate-400 hover:bg-slate-50'
-              }`}
-            >
-              {tab.label}
-            </button>
-          ))}
-        </div>
-      </div>
-
-      {/* RIDERS LIST */}
-      <div className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-3 gap-4">
-        {filteredRiders.map((rider) => (
-          <div key={rider.id} className="bg-white p-5 rounded-2xl border border-slate-100 shadow-sm hover:shadow-md transition-shadow flex flex-col justify-between">
-            <div>
-              <div className="flex justify-between items-start mb-3">
-                <div className="flex items-center gap-3">
-                  <div className="w-10 h-10 rounded-xl bg-indigo-50 text-indigo-600 flex items-center justify-center font-black">
-                    {rider.vehicle_type === 'CAR' ? <Car size={20} /> : <Bike size={20} />}
-                  </div>
-                  <div className="min-w-0">
-                    <h3 className="font-black text-slate-900 text-sm truncate">{rider.name}</h3>
-                    <p className="text-[10px] font-bold text-slate-400 flex items-center gap-1 tabular-nums">
-                      <Phone size={10} className="shrink-0" /> {rider.phone || "No phone"}
-                    </p>
-                    {rider.email && (
-                      <p className="text-[10px] font-bold text-indigo-600 flex items-center gap-1 mt-0.5 truncate">
-                        <Mail size={10} className="shrink-0" /> {rider.email}
-                      </p>
-                    )}
-                  </div>
-                </div>
-                <span className={`text-[9px] font-black px-2 py-0.5 rounded-full uppercase tracking-wider ${
-                  rider.account_status === 'ACTIVE' 
-                    ? 'bg-emerald-50 text-emerald-700 border border-emerald-200' 
-                    : rider.account_status === 'PENDING'
-                    ? 'bg-amber-50 text-amber-700 border border-amber-200'
-                    : 'bg-rose-50 text-rose-700 border border-rose-200'
-                }`}>
-                  {rider.account_status}
-                </span>
-              </div>
-
-              <div className="space-y-1.5 text-xs text-slate-600 py-3 border-y border-slate-50">
-                <div className="flex justify-between">
-                  <span className="text-slate-400 font-bold uppercase text-[10px]">Zone</span>
-                  <span className="font-bold text-slate-900">{rider.zone}</span>
-                </div>
-                <div className="flex justify-between">
-                  <span className="text-slate-400 font-bold uppercase text-[10px]">Commission</span>
-                  <span className="font-bold text-indigo-600">{rider.commission_rate}%</span>
-                </div>
-                <div className="flex justify-between">
-                  <span className="text-slate-400 font-bold uppercase text-[10px]">Wallet Due</span>
-                  <span className="font-black text-emerald-600">{Math.round(rider.wallet_balance || 0).toLocaleString()} XAF</span>
-                </div>
-                <div className="flex justify-between items-center">
-                  <span className="text-slate-400 font-bold uppercase text-[10px]">MoMo Account</span>
-                  {rider.momo_number ? (
-                    <span className="font-bold text-slate-700 text-[11px]">
-                      {rider.momo_provider || 'MoMo'} · {rider.momo_number}
-                    </span>
-                  ) : (
-                    <span className="text-[11px] font-bold text-amber-600 flex items-center gap-1">
-                      <AlertTriangle size={11} /> Not Set
-                    </span>
-                  )}
-                </div>
-              </div>
-            </div>
-
-            <div className="pt-4 flex items-center justify-between gap-2">
-              <button 
-                type="button"
-                onClick={() => openContractModal(rider, 'EDIT')}
-                className="px-3 py-2 bg-slate-50 hover:bg-slate-100 text-slate-700 rounded-lg text-[10px] font-bold uppercase tracking-wider flex items-center gap-1.5 cursor-pointer"
+      {/* Table / List */}
+      <div className="bg-white border border-slate-200 rounded-2xl overflow-hidden">
+        {loading ? (
+          <div className="divide-y divide-slate-100">
+            {Array.from({ length: 6 }).map((_, idx) => (
+              <div
+                key={idx}
+                className="px-6 py-4 flex items-center justify-between gap-4 animate-pulse"
               >
-                <Pencil size={12} /> Contract
-              </button>
-
-              <div className="flex items-center gap-1.5">
-                {(rider.account_status === 'PENDING' || rider.account_status === 'SUSPENDED') && (
-                  <button 
-                    type="button"
-                    onClick={() => openContractModal(rider, 'APPROVE')} 
-                    className="px-3 py-2 bg-emerald-600 hover:bg-emerald-700 text-white rounded-lg text-[10px] font-black uppercase tracking-wider cursor-pointer"
-                  >
-                    Activate
-                  </button>
-                )}
-                {(Number(rider.wallet_balance) || 0) > 0 && (
-                  <button 
-                    type="button"
-                    disabled={processingBatch}
-                    onClick={() => handlePayout(rider)} 
-                    className="p-2 bg-emerald-50 text-emerald-600 rounded-lg hover:bg-emerald-600 hover:text-white transition-colors cursor-pointer disabled:opacity-50 disabled:cursor-not-allowed" 
-                    title="Disburse Payout"
-                  >
-                    <Banknote size={16} />
-                  </button>
-                )}
-                {rider.account_status === 'ACTIVE' && (
-                  <>
-                    {rider.is_busy && (
-                      <button 
-                        type="button"
-                        onClick={() => handleEmergencyReset(rider)} 
-                        className="p-2 bg-rose-50 text-rose-600 rounded-lg hover:bg-rose-600 hover:text-white transition-colors cursor-pointer" 
-                        title="Emergency Unlock"
-                      >
-                        <AlertOctagon size={16} />
-                      </button>
-                    )}
-                    <button 
-                      type="button"
-                      onClick={() => handleSuspend(rider)} 
-                      className="p-2 bg-slate-50 text-slate-400 rounded-lg hover:bg-amber-500 hover:text-white transition-colors cursor-pointer" 
-                      title="Suspend"
-                    >
-                      <PauseCircle size={16} />
-                    </button>
-                  </>
-                )}
-                <button 
-                  type="button"
-                  onClick={() => setDeleteTargetRider(rider)} 
-                  className="p-2 bg-rose-50 text-rose-500 rounded-lg hover:bg-rose-600 hover:text-white transition-colors cursor-pointer" 
-                  title="Remove"
-                >
-                  <Trash2 size={16} />
-                </button>
+                <div className="flex items-center gap-3 flex-1 min-w-0">
+                  <div className="w-9 h-9 rounded-lg bg-slate-100 shrink-0" />
+                  <div className="space-y-1.5 flex-1 max-w-xs">
+                    <div className="h-3.5 bg-slate-100 rounded w-2/3" />
+                    <div className="h-3 bg-slate-100 rounded w-1/2" />
+                  </div>
+                </div>
+                <div className="hidden md:block h-3.5 bg-slate-100 rounded w-24" />
+                <div className="hidden md:block h-3.5 bg-slate-100 rounded w-20" />
+                <div className="h-8 bg-slate-100 rounded-lg w-20" />
               </div>
-            </div>
+            ))}
           </div>
-        ))}
+        ) : filteredRiders.length === 0 ? (
+          <div className="text-center py-16 px-6">
+            <Bike size={40} className="mx-auto text-slate-300 mb-3" />
+            <h2 className="text-base font-semibold text-slate-900">No matching riders found</h2>
+            <p className="text-sm text-slate-500 mt-1 max-w-md mx-auto">
+              {searchTerm || filterStatus !== 'ALL'
+                ? 'Try clearing your search or switching the status tab.'
+                : 'Add a courier or approve pending rider applications to populate your fleet.'}
+            </p>
+            {(searchTerm || filterStatus !== 'ALL') && (
+              <button
+                type="button"
+                onClick={() => {
+                  setSearchTerm('');
+                  setFilterStatus('ALL');
+                }}
+                className="mt-4 px-4 py-2 rounded-xl bg-slate-900 text-white text-xs font-semibold hover:bg-indigo-600 transition-colors cursor-pointer"
+              >
+                Reset filters
+              </button>
+            )}
+          </div>
+        ) : (
+          <>
+            {/* Desktop Table */}
+            <div className="hidden md:block overflow-x-auto">
+              <table className="w-full text-left border-collapse">
+                <thead className="bg-slate-50 border-b border-slate-200">
+                  <tr>
+                    <th className="px-6 py-3.5 font-semibold text-[11px] uppercase tracking-wider text-slate-500">
+                      Rider
+                    </th>
+                    <th className="px-4 py-3.5 font-semibold text-[11px] uppercase tracking-wider text-slate-500">
+                      Zone
+                    </th>
+                    <th className="px-4 py-3.5 font-semibold text-[11px] uppercase tracking-wider text-slate-500">
+                      MoMo Account
+                    </th>
+                    <th className="px-4 py-3.5 text-right font-semibold text-[11px] uppercase tracking-wider text-slate-500">
+                      Split
+                    </th>
+                    <th className="px-4 py-3.5 text-right font-semibold text-[11px] uppercase tracking-wider text-slate-500">
+                      Wallet Due
+                    </th>
+                    <th className="px-4 py-3.5 font-semibold text-[11px] uppercase tracking-wider text-slate-500">
+                      Status
+                    </th>
+                    <th className="px-6 py-3.5 text-right font-semibold text-[11px] uppercase tracking-wider text-slate-500">
+                      Action
+                    </th>
+                  </tr>
+                </thead>
+                <tbody className="divide-y divide-slate-100 text-sm">
+                  {filteredRiders.map((rider) => {
+                    const isSelected = inspectedRiderId === rider.id;
+                    const walletDue = Math.round(Number(rider.wallet_balance) || 0);
+
+                    return (
+                      <tr
+                        key={rider.id}
+                        onClick={() => setInspectedRiderId(rider.id)}
+                        tabIndex={0}
+                        onKeyDown={(e) => {
+                          if (e.key === 'Enter' || e.key === ' ') {
+                            e.preventDefault();
+                            setInspectedRiderId(rider.id);
+                          }
+                        }}
+                        className={`transition-colors cursor-pointer focus-visible:outline-none focus-visible:bg-indigo-50/70 ${
+                          isSelected ? 'bg-indigo-50/60' : 'hover:bg-slate-50/90'
+                        }`}
+                      >
+                        <td className="px-6 py-3.5">
+                          <div className="flex items-center gap-3 min-w-0">
+                            <div className="w-9 h-9 rounded-lg bg-indigo-50 text-indigo-700 border border-indigo-200 flex items-center justify-center shrink-0">
+                              {rider.vehicle_type === 'CAR' ? (
+                                <Car size={16} />
+                              ) : (
+                                <Bike size={16} />
+                              )}
+                            </div>
+                            <div className="min-w-0">
+                              <div className="font-semibold text-slate-900 truncate max-w-[200px]">
+                                {rider.name}
+                              </div>
+                              <div className="text-xs text-slate-500 truncate max-w-[200px] tabular-nums">
+                                {rider.phone || 'No phone'}
+                                {rider.email ? ` · ${rider.email}` : ''}
+                              </div>
+                            </div>
+                          </div>
+                        </td>
+
+                        <td className="px-4 py-3.5">
+                          <span className="text-xs font-medium text-slate-700 line-clamp-1 max-w-[160px]">
+                            {rider.zone}
+                          </span>
+                        </td>
+
+                        <td className="px-4 py-3.5 whitespace-nowrap">
+                          {rider.momo_number ? (
+                            <div>
+                              <div className="text-sm font-medium text-slate-900 tabular-nums">
+                                {rider.momo_number}
+                              </div>
+                              <div className="text-xs text-slate-500">
+                                {rider.momo_provider || 'MoMo'}
+                              </div>
+                            </div>
+                          ) : (
+                            <span className="text-xs font-medium text-amber-700 inline-flex items-center gap-1">
+                              <AlertTriangle size={12} /> Not set
+                            </span>
+                          )}
+                        </td>
+
+                        <td className="px-4 py-3.5 text-right whitespace-nowrap font-semibold text-indigo-700 tabular-nums">
+                          {rider.commission_rate}%
+                        </td>
+
+                        <td className="px-4 py-3.5 text-right whitespace-nowrap font-semibold tabular-nums">
+                          <span className={walletDue > 0 ? 'text-emerald-700' : 'text-slate-600'}>
+                            {walletDue.toLocaleString()} XAF
+                          </span>
+                        </td>
+
+                        <td className="px-4 py-3.5 whitespace-nowrap">
+                          <div className="text-xs font-semibold">
+                            <span
+                              className={
+                                rider.account_status === 'ACTIVE'
+                                  ? 'text-emerald-700'
+                                  : rider.account_status === 'PENDING'
+                                    ? 'text-amber-700'
+                                    : 'text-rose-700'
+                              }
+                            >
+                              {rider.account_status === 'ACTIVE'
+                                ? 'Active'
+                                : rider.account_status === 'PENDING'
+                                  ? 'Pending'
+                                  : 'Suspended'}
+                            </span>
+                            {rider.is_busy && (
+                              <>
+                                <span className="text-slate-300 mx-1.5" aria-hidden="true">
+                                  ·
+                                </span>
+                                <span className="text-rose-700">Busy</span>
+                              </>
+                            )}
+                          </div>
+                        </td>
+
+                        <td className="px-6 py-3.5 text-right whitespace-nowrap">
+                          <button
+                            type="button"
+                            onClick={(e) => {
+                              e.stopPropagation();
+                              setInspectedRiderId(rider.id);
+                            }}
+                            className="inline-flex items-center gap-1 px-3 py-1.5 rounded-lg border border-slate-200 bg-white text-xs font-semibold text-slate-800 hover:border-indigo-500 hover:text-indigo-600 transition-colors cursor-pointer"
+                          >
+                            Manage <ChevronRight size={14} />
+                          </button>
+                        </td>
+                      </tr>
+                    );
+                  })}
+                </tbody>
+              </table>
+            </div>
+
+            {/* Mobile List */}
+            <div className="md:hidden divide-y divide-slate-100">
+              {filteredRiders.map((rider) => {
+                const walletDue = Math.round(Number(rider.wallet_balance) || 0);
+                return (
+                  <button
+                    key={rider.id}
+                    type="button"
+                    onClick={() => setInspectedRiderId(rider.id)}
+                    className="w-full text-left px-4 py-4 flex items-center justify-between gap-3 hover:bg-slate-50 active:bg-slate-100 transition-colors cursor-pointer min-h-[68px]"
+                  >
+                    <div className="flex items-center gap-3 min-w-0 flex-1">
+                      <div className="w-10 h-10 rounded-xl bg-indigo-50 text-indigo-700 border border-indigo-200 flex items-center justify-center shrink-0">
+                        {rider.vehicle_type === 'CAR' ? <Car size={17} /> : <Bike size={17} />}
+                      </div>
+                      <div className="min-w-0 flex-1">
+                        <p className="font-semibold text-sm text-slate-900 truncate">
+                          {rider.name}
+                        </p>
+                        <p className="text-xs text-slate-500 mt-0.5 truncate tabular-nums">
+                          <span>{rider.account_status}</span>
+                          <span aria-hidden="true"> · </span>
+                          <span>{rider.zone}</span>
+                          <span aria-hidden="true"> · </span>
+                          <span>{walletDue.toLocaleString()} XAF</span>
+                        </p>
+                      </div>
+                    </div>
+                    <ChevronRight size={18} className="text-slate-400 shrink-0" />
+                  </button>
+                );
+              })}
+            </div>
+          </>
+        )}
       </div>
 
-      {filteredRiders.length === 0 && (
-        <div className="text-center py-20 bg-slate-50 rounded-[32px] border-2 border-dashed border-slate-200">
-          <Shield size={48} className="mx-auto text-slate-300 mb-4" />
-          <p className="text-slate-400 font-bold uppercase tracking-widest text-xs">No active personnel found</p>
-        </div>
+      {/* Rider Detail Drawer */}
+      {inspectedRider && (
+        <RiderDetailDrawer
+          rider={inspectedRider}
+          processingBatch={processingBatch}
+          onClose={() => setInspectedRiderId(null)}
+          onOpenContract={openContractModal}
+          onPayout={handlePayout}
+          onSuspend={handleSuspend}
+          onEmergencyReset={handleEmergencyReset}
+          onRequestDelete={(r) => setDeleteTargetRider(r)}
+          onPrev={() => {
+            if (inspectedIndex > 0) setInspectedRiderId(filteredRiders[inspectedIndex - 1].id);
+          }}
+          onNext={() => {
+            if (inspectedIndex < filteredRiders.length - 1) {
+              setInspectedRiderId(filteredRiders[inspectedIndex + 1].id);
+            }
+          }}
+          hasPrev={inspectedIndex > 0}
+          hasNext={inspectedIndex >= 0 && inspectedIndex < filteredRiders.length - 1}
+          positionLabel={
+            inspectedIndex >= 0 ? `${inspectedIndex + 1} of ${filteredRiders.length}` : ''
+          }
+        />
       )}
 
       {/* CONTRACT COMMISSION MODAL */}
       {isContractModalOpen && selectedRider && (
-        <RiderContractModal 
+        <RiderContractModal
           isOpen={isContractModalOpen}
           rider={selectedRider}
           zones={locations.length > 0 ? locations : DEFAULT_ZONES}
           modalType={contractModalType}
           onClose={() => setIsContractModalOpen(false)}
           onSuccess={({ commission_rate, zone }) => {
-            setRiders(prev => prev.map(r => r.id === selectedRider.id ? { ...r, commission_rate, zone: zone || r.zone, current_zone: zone || r.current_zone, account_status: 'ACTIVE' } : r));
+            setRiders((prev) =>
+              prev.map((r) =>
+                r.id === selectedRider.id
+                  ? {
+                      ...r,
+                      commission_rate,
+                      zone: zone || r.zone,
+                      current_zone: zone || r.current_zone,
+                      account_status: 'ACTIVE',
+                    }
+                  : r
+              )
+            );
             setIsContractModalOpen(false);
           }}
         />
@@ -480,16 +982,16 @@ export default function Riders({ locations = [] }) {
 
       {/* ADD NEW RIDER MODAL */}
       {isAddRiderOpen && (
-        <AddRiderModal 
+        <AddRiderModal
           isOpen={isAddRiderOpen}
           zones={locations.length > 0 ? locations : DEFAULT_ZONES}
           onClose={() => setIsAddRiderOpen(false)}
           onSuccess={async (newRider) => {
             if (newRider?.id) {
-              setRiders(prev => [newRider, ...prev]);
+              setRiders((prev) => [newRider, ...prev]);
             }
             setIsAddRiderOpen(false);
-            await fetchRiders();
+            await fetchRiders(false);
           }}
         />
       )}
@@ -502,7 +1004,7 @@ export default function Riders({ locations = [] }) {
           onClose={() => setPayoutTargetRider(null)}
           onSuccess={async () => {
             setPayoutTargetRider(null);
-            await fetchRiders();
+            await fetchRiders(false);
           }}
         />
       )}
@@ -510,11 +1012,11 @@ export default function Riders({ locations = [] }) {
       {/* BATCH PAYOUT CONFIRMATION MODAL */}
       {confirmBatchOpen && (
         <div className="fixed inset-0 z-[100] flex items-center justify-center p-4 bg-slate-900/60 backdrop-blur-sm">
-          <div className="bg-white w-full max-w-md rounded-3xl overflow-hidden shadow-2xl border border-slate-100">
+          <div className="bg-white w-full max-w-md rounded-2xl overflow-hidden shadow-2xl border border-slate-200">
             <div className="p-6 bg-slate-900 text-white flex justify-between items-center">
               <div>
-                <h3 className="text-lg font-black uppercase tracking-tight">Confirm Fleet Batch Payroll</h3>
-                <p className="text-[11px] text-slate-400 font-semibold mt-0.5">
+                <h3 className="text-base font-bold">Confirm Fleet Batch Payroll</h3>
+                <p className="text-xs text-slate-300 mt-0.5">
                   Review eligible balances before PawaPay transfer
                 </p>
               </div>
@@ -528,24 +1030,32 @@ export default function Riders({ locations = [] }) {
               </button>
             </div>
             <div className="p-6 space-y-5 text-xs">
-              <div className="bg-slate-50 border border-slate-200 rounded-2xl p-4 space-y-2">
+              <div className="bg-slate-50 border border-slate-200 rounded-xl p-4 space-y-2">
                 <div className="flex justify-between">
-                  <span className="text-slate-500 font-bold uppercase">Riders with MoMo &amp; Balance</span>
-                  <span className="font-black text-slate-900">
-                    {riders.filter(r => (Number(r.wallet_balance) || 0) > 0 && r.momo_number).length}
+                  <span className="text-slate-500 font-semibold">
+                    Riders with MoMo &amp; Balance
+                  </span>
+                  <span className="font-bold text-slate-900 tabular-nums">
+                    {riders.filter((r) => (Number(r.wallet_balance) || 0) > 0 && r.momo_number).length}
                   </span>
                 </div>
                 <div className="flex justify-between">
-                  <span className="text-slate-500 font-bold uppercase">Total Payable</span>
-                  <span className="font-black text-emerald-600 text-base">
-                    {Math.round(riders.filter(r => (Number(r.wallet_balance) || 0) > 0 && r.momo_number).reduce((s, r) => s + (Number(r.wallet_balance) || 0), 0)).toLocaleString()} XAF
+                  <span className="text-slate-500 font-semibold">Total Payable</span>
+                  <span className="font-bold text-emerald-700 text-sm tabular-nums">
+                    {Math.round(
+                      riders
+                        .filter((r) => (Number(r.wallet_balance) || 0) > 0 && r.momo_number)
+                        .reduce((s, r) => s + (Number(r.wallet_balance) || 0), 0)
+                    ).toLocaleString()}{' '}
+                    XAF
                   </span>
                 </div>
-                {riders.some(r => (Number(r.wallet_balance) || 0) > 0 && !r.momo_number) && (
+                {riders.some((r) => (Number(r.wallet_balance) || 0) > 0 && !r.momo_number) && (
                   <div className="flex justify-between text-amber-700">
-                    <span className="font-bold uppercase">Skipped (No MoMo)</span>
-                    <span className="font-black">
-                      {riders.filter(r => (Number(r.wallet_balance) || 0) > 0 && !r.momo_number).length} riders
+                    <span className="font-semibold">Skipped (No MoMo)</span>
+                    <span className="font-bold tabular-nums">
+                      {riders.filter((r) => (Number(r.wallet_balance) || 0) > 0 && !r.momo_number).length}{' '}
+                      riders
                     </span>
                   </div>
                 )}
@@ -556,15 +1066,19 @@ export default function Riders({ locations = [] }) {
                   type="button"
                   disabled={processingBatch}
                   onClick={() => setConfirmBatchOpen(false)}
-                  className="py-3 rounded-xl bg-slate-100 text-slate-700 text-xs font-black uppercase cursor-pointer"
+                  className="py-2.5 rounded-xl bg-slate-100 text-slate-700 text-xs font-semibold cursor-pointer"
                 >
                   Cancel
                 </button>
                 <button
                   type="button"
-                  disabled={processingBatch || riders.filter(r => (Number(r.wallet_balance) || 0) > 0 && r.momo_number).length === 0}
+                  disabled={
+                    processingBatch ||
+                    riders.filter((r) => (Number(r.wallet_balance) || 0) > 0 && r.momo_number)
+                      .length === 0
+                  }
                   onClick={executeBatchPayout}
-                  className="py-3 rounded-xl bg-emerald-600 hover:bg-emerald-700 text-white text-xs font-black uppercase flex items-center justify-center gap-2 cursor-pointer disabled:opacity-50"
+                  className="py-2.5 rounded-xl bg-emerald-600 hover:bg-emerald-700 text-white text-xs font-semibold flex items-center justify-center gap-2 cursor-pointer disabled:opacity-50"
                 >
                   {processingBatch && <Loader2 size={14} className="animate-spin" />}
                   Confirm &amp; Pay
@@ -578,18 +1092,19 @@ export default function Riders({ locations = [] }) {
       {/* DELETE RIDER CONFIRMATION MODAL */}
       {deleteTargetRider && (
         <div className="fixed inset-0 z-[100] flex items-center justify-center p-4 bg-slate-900/60 backdrop-blur-sm">
-          <div className="bg-white w-full max-w-sm rounded-3xl p-6 shadow-2xl border border-slate-100 space-y-5">
+          <div className="bg-white w-full max-w-sm rounded-2xl p-6 shadow-2xl border border-slate-200 space-y-5">
             <div>
-              <h3 className="text-lg font-black text-slate-900 uppercase">Remove Rider?</h3>
+              <h3 className="text-base font-bold text-slate-900">Remove Rider?</h3>
               <p className="text-xs text-slate-500 mt-1">
-                Delete <span className="font-bold text-slate-800">{deleteTargetRider.name}</span> from the fleet roster? This cannot be undone.
+                Delete <span className="font-semibold text-slate-800">{deleteTargetRider.name}</span>{' '}
+                from the fleet roster? This cannot be undone.
               </p>
             </div>
             <div className="grid grid-cols-2 gap-3">
               <button
                 type="button"
                 onClick={() => setDeleteTargetRider(null)}
-                className="py-3 rounded-xl bg-slate-100 text-slate-700 text-xs font-black uppercase cursor-pointer"
+                className="py-2.5 rounded-xl bg-slate-100 text-slate-700 text-xs font-semibold cursor-pointer"
               >
                 Cancel
               </button>
@@ -600,7 +1115,7 @@ export default function Riders({ locations = [] }) {
                   setDeleteTargetRider(null);
                   handleDelete(target);
                 }}
-                className="py-3 rounded-xl bg-rose-600 hover:bg-rose-700 text-white text-xs font-black uppercase cursor-pointer"
+                className="py-2.5 rounded-xl bg-rose-600 hover:bg-rose-700 text-white text-xs font-semibold cursor-pointer"
               >
                 Remove
               </button>
@@ -630,7 +1145,9 @@ function RiderContractModal({ isOpen, rider, zones = [], modalType, onClose, onS
     resolver: zodResolver(riderContractSchema),
     defaultValues: {
       commission_rate: rider?.commission_rate ?? 20,
-      zone: matchedInitialZone?.name || (rider?.zone && rider.zone !== 'Unassigned' ? rider.zone : availableZones[0]?.name || ''),
+      zone:
+        matchedInitialZone?.name ||
+        (rider?.zone && rider.zone !== 'Unassigned' ? rider.zone : availableZones[0]?.name || ''),
     },
     mode: 'onTouched',
   });
@@ -646,7 +1163,7 @@ function RiderContractModal({ isOpen, rider, zones = [], modalType, onClose, onS
       if (isApprove) {
         const res = await fetch(`${API_URL}/admin/approvals/approve`, {
           method: 'POST',
-          headers: { 'Content-Type': 'application/json', 'Authorization': `Bearer ${token}` },
+          headers: { 'Content-Type': 'application/json', Authorization: `Bearer ${token}` },
           body: JSON.stringify({
             profile_id: rider.id,
             type: 'RIDER',
@@ -659,14 +1176,17 @@ function RiderContractModal({ isOpen, rider, zones = [], modalType, onClose, onS
           const errData = await res.json().catch(() => ({}));
           throw new Error(errData.message || 'Server rejected rider activation');
         }
-        toast.success(`Rider ${rider.name} activated in ${values.zone} at ${values.commission_rate}%.`, 'Rider Activated');
+        toast.success(
+          `Rider ${rider.name} activated in ${values.zone} at ${values.commission_rate}%.`,
+          'Rider Activated'
+        );
         onSuccess({ commission_rate: values.commission_rate, zone: values.zone });
         return;
       }
 
       const commRes = await fetch(`${API_URL}/admin/riders/${rider.id}/commission`, {
         method: 'PATCH',
-        headers: { 'Content-Type': 'application/json', 'Authorization': `Bearer ${token}` },
+        headers: { 'Content-Type': 'application/json', Authorization: `Bearer ${token}` },
         body: JSON.stringify({ rate: values.commission_rate }),
       });
 
@@ -680,7 +1200,7 @@ function RiderContractModal({ isOpen, rider, zones = [], modalType, onClose, onS
       if (zoneChanged) {
         const zoneRes = await fetch(`${API_URL}/admin/riders/${rider.id}/zone`, {
           method: 'PATCH',
-          headers: { 'Content-Type': 'application/json', 'Authorization': `Bearer ${token}` },
+          headers: { 'Content-Type': 'application/json', Authorization: `Bearer ${token}` },
           body: JSON.stringify({
             current_zone: values.zone,
             zone_id: selectedZoneObj?.id,
@@ -691,32 +1211,36 @@ function RiderContractModal({ isOpen, rider, zones = [], modalType, onClose, onS
         } else {
           const zErr = await zoneRes.json().catch(() => ({}));
           toast.warning(
-            zErr.message || 'Commission saved, but the backend /admin/riders/:id/zone route is missing to save the zone change.',
+            zErr.message ||
+              'Commission saved, but the backend /admin/riders/:id/zone route is missing to save the zone change.',
             'Zone Endpoint Needed'
           );
         }
       }
 
-      toast.success(`Terms for ${rider.name} saved (${values.commission_rate}%, ${savedZone}).`, "Contract Updated");
+      toast.success(
+        `Terms for ${rider.name} saved (${values.commission_rate}%, ${savedZone}).`,
+        'Contract Updated'
+      );
       onSuccess({ commission_rate: values.commission_rate, zone: savedZone });
     } catch (error) {
-      toast.error(error.message || `Failed to save contract for ${rider.name}.`, "Update Failed");
+      toast.error(error.message || `Failed to save contract for ${rider.name}.`, 'Update Failed');
     }
   };
 
   if (!isOpen) return null;
 
   return (
-    <div className="fixed inset-0 bg-slate-900/60 backdrop-blur-sm flex items-center justify-center z-[100] p-4 animate-in zoom-in-95">
-      <div className="bg-white rounded-3xl p-6 sm:p-8 w-full max-w-md shadow-2xl relative">
+    <div className="fixed inset-0 bg-slate-900/60 backdrop-blur-sm flex items-center justify-center z-[100] p-4">
+      <div className="bg-white rounded-2xl p-6 sm:p-8 w-full max-w-md shadow-2xl relative border border-slate-200">
         <div className="text-center mb-6">
-          <div className="w-14 h-14 bg-indigo-50 text-indigo-600 rounded-full flex items-center justify-center mx-auto mb-3">
-            <Bike size={28} />
+          <div className="w-12 h-12 bg-indigo-50 text-indigo-600 rounded-xl flex items-center justify-center mx-auto mb-3 border border-indigo-200">
+            <Bike size={24} />
           </div>
-          <h3 className="text-xl font-black text-slate-900 uppercase italic">
+          <h3 className="text-lg font-bold text-slate-900">
             {modalType === 'APPROVE' ? 'Activate Courier Account' : 'Update Contract & Zone'}
           </h3>
-          <p className="text-slate-500 font-bold text-xs mt-1">{rider.name}</p>
+          <p className="text-slate-500 text-xs mt-1">{rider.name}</p>
         </div>
 
         <form onSubmit={handleSubmit(onSubmit)} className="space-y-5">
@@ -725,18 +1249,22 @@ function RiderContractModal({ isOpen, rider, zones = [], modalType, onClose, onS
               Commission Rate (%)
             </FormLabel>
             <div className="relative">
-              <input 
+              <input
                 id="commission_rate"
                 type="number"
                 step="1"
                 min="0"
                 max="100"
-                className={`w-full pl-6 pr-12 py-4 border-2 rounded-2xl font-black text-3xl text-slate-900 text-center outline-none ${
-                  errors.commission_rate ? 'border-rose-400 bg-rose-50/20' : 'border-slate-100 focus:border-indigo-600'
+                className={`w-full pl-6 pr-12 py-3.5 border rounded-xl font-bold text-2xl text-slate-900 text-center tabular-nums outline-none ${
+                  errors.commission_rate
+                    ? 'border-rose-400 bg-rose-50/20'
+                    : 'border-slate-200 focus:border-indigo-600'
                 }`}
                 {...register('commission_rate')}
               />
-              <span className="absolute right-6 top-1/2 -translate-y-1/2 font-black text-slate-300 text-xl">%</span>
+              <span className="absolute right-5 top-1/2 -translate-y-1/2 font-bold text-slate-400 text-lg">
+                %
+              </span>
             </div>
             <FormError message={errors.commission_rate?.message} />
           </div>
@@ -747,7 +1275,7 @@ function RiderContractModal({ isOpen, rider, zones = [], modalType, onClose, onS
             </FormLabel>
             <select
               id="contract_zone"
-              className="w-full px-4 py-3 rounded-xl border border-slate-200 text-sm font-bold text-slate-900 outline-none focus:border-indigo-600"
+              className="w-full px-4 py-2.5 rounded-xl border border-slate-200 text-sm font-medium text-slate-900 outline-none focus:border-indigo-600"
               {...register('zone')}
             >
               {availableZones.map((z) => (
@@ -760,18 +1288,18 @@ function RiderContractModal({ isOpen, rider, zones = [], modalType, onClose, onS
           </div>
 
           <div className="grid grid-cols-2 gap-3 pt-2">
-            <button 
+            <button
               type="button"
-              onClick={onClose} 
+              onClick={onClose}
               disabled={isSubmitting}
-              className="py-3.5 bg-slate-50 text-slate-400 font-black text-xs uppercase tracking-widest rounded-2xl hover:bg-slate-100 cursor-pointer"
+              className="py-2.5 bg-slate-100 text-slate-700 font-semibold text-xs rounded-xl hover:bg-slate-200 cursor-pointer"
             >
               Cancel
             </button>
-            <button 
-              type="submit" 
+            <button
+              type="submit"
               disabled={isSubmitting}
-              className="py-3.5 bg-indigo-600 text-white font-black text-xs uppercase tracking-widest rounded-2xl hover:bg-indigo-700 shadow-lg shadow-indigo-200 cursor-pointer flex items-center justify-center gap-2"
+              className="py-2.5 bg-indigo-600 text-white font-semibold text-xs rounded-xl hover:bg-indigo-700 cursor-pointer flex items-center justify-center gap-2"
             >
               {isSubmitting ? <Loader2 size={16} className="animate-spin" /> : 'Confirm'}
             </button>
@@ -820,7 +1348,7 @@ function AddRiderModal({ isOpen, zones = [], onClose, onSuccess }) {
       };
       const res = await fetch(`${API_URL}/admin/riders`, {
         method: 'POST',
-        headers: { 'Content-Type': 'application/json', 'Authorization': `Bearer ${token}` },
+        headers: { 'Content-Type': 'application/json', Authorization: `Bearer ${token}` },
         body: JSON.stringify(payload),
       });
 
@@ -861,17 +1389,17 @@ function AddRiderModal({ isOpen, zones = [], onClose, onSuccess }) {
   if (!isOpen) return null;
 
   return (
-    <div className="fixed inset-0 bg-slate-900/60 backdrop-blur-sm flex items-center justify-center z-[100] p-4 animate-in zoom-in-95">
-      <div className="bg-white rounded-3xl p-6 sm:p-8 w-full max-w-lg shadow-2xl relative max-h-[90vh] overflow-y-auto">
+    <div className="fixed inset-0 bg-slate-900/60 backdrop-blur-sm flex items-center justify-center z-[100] p-4">
+      <div className="bg-white rounded-2xl p-6 sm:p-8 w-full max-w-lg shadow-2xl relative max-h-[90vh] overflow-y-auto border border-slate-200">
         <div className="flex justify-between items-center mb-6">
           <div>
-            <h3 className="text-xl font-black text-slate-900 uppercase italic">Onboard New Courier</h3>
-            <p className="text-[10px] font-bold text-slate-400 uppercase tracking-widest mt-0.5">Register driver or delivery rider</p>
+            <h3 className="text-lg font-bold text-slate-900">Onboard New Courier</h3>
+            <p className="text-xs text-slate-500 mt-0.5">Register driver or delivery rider</p>
           </div>
-          <button 
-            type="button" 
+          <button
+            type="button"
             onClick={onClose}
-            className="w-8 h-8 rounded-full bg-slate-100 text-slate-400 hover:text-slate-600 flex items-center justify-center cursor-pointer"
+            className="w-8 h-8 rounded-lg bg-slate-100 text-slate-500 hover:text-slate-900 flex items-center justify-center cursor-pointer"
           >
             <X size={16} />
           </button>
@@ -879,13 +1407,17 @@ function AddRiderModal({ isOpen, zones = [], onClose, onSuccess }) {
 
         <form onSubmit={handleSubmit(onSubmit)} className="space-y-4">
           <div>
-            <FormLabel required htmlFor="name">Full Legal Name</FormLabel>
-            <input 
+            <FormLabel required htmlFor="name">
+              Full Legal Name
+            </FormLabel>
+            <input
               id="name"
               type="text"
               placeholder="e.g. Jean-Pierre Ndi"
-              className={`w-full px-4 py-3 rounded-xl border text-sm font-bold text-slate-900 outline-none ${
-                errors.name ? 'border-rose-400 bg-rose-50/20' : 'border-slate-200 focus:border-indigo-600'
+              className={`w-full px-4 py-2.5 rounded-xl border text-sm font-medium text-slate-900 outline-none ${
+                errors.name
+                  ? 'border-rose-400 bg-rose-50/20'
+                  : 'border-slate-200 focus:border-indigo-600'
               }`}
               {...register('name')}
             />
@@ -894,13 +1426,17 @@ function AddRiderModal({ isOpen, zones = [], onClose, onSuccess }) {
 
           <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
             <div>
-              <FormLabel required htmlFor="email">Login Email</FormLabel>
-              <input 
+              <FormLabel required htmlFor="email">
+                Login Email
+              </FormLabel>
+              <input
                 id="email"
                 type="email"
                 placeholder="rider@zamdey.com"
-                className={`w-full px-4 py-3 rounded-xl border text-sm font-bold text-slate-900 outline-none ${
-                  errors.email ? 'border-rose-400 bg-rose-50/20' : 'border-slate-200 focus:border-indigo-600'
+                className={`w-full px-4 py-2.5 rounded-xl border text-sm font-medium text-slate-900 outline-none ${
+                  errors.email
+                    ? 'border-rose-400 bg-rose-50/20'
+                    : 'border-slate-200 focus:border-indigo-600'
                 }`}
                 {...register('email')}
               />
@@ -908,13 +1444,17 @@ function AddRiderModal({ isOpen, zones = [], onClose, onSuccess }) {
             </div>
 
             <div>
-              <FormLabel required htmlFor="password">Temporary Password</FormLabel>
-              <input 
+              <FormLabel required htmlFor="password">
+                Temporary Password
+              </FormLabel>
+              <input
                 id="password"
                 type="password"
                 placeholder="Min 6 chars"
-                className={`w-full px-4 py-3 rounded-xl border text-sm font-bold text-slate-900 outline-none ${
-                  errors.password ? 'border-rose-400 bg-rose-50/20' : 'border-slate-200 focus:border-indigo-600'
+                className={`w-full px-4 py-2.5 rounded-xl border text-sm font-medium text-slate-900 outline-none ${
+                  errors.password
+                    ? 'border-rose-400 bg-rose-50/20'
+                    : 'border-slate-200 focus:border-indigo-600'
                 }`}
                 {...register('password')}
               />
@@ -923,13 +1463,17 @@ function AddRiderModal({ isOpen, zones = [], onClose, onSuccess }) {
           </div>
 
           <div>
-            <FormLabel required htmlFor="phone">Phone Number</FormLabel>
-            <input 
+            <FormLabel required htmlFor="phone">
+              Phone Number
+            </FormLabel>
+            <input
               id="phone"
               type="tel"
               placeholder="e.g. 670 123 456"
-              className={`w-full px-4 py-3 rounded-xl border text-sm font-bold text-slate-900 outline-none ${
-                errors.phone ? 'border-rose-400 bg-rose-50/20' : 'border-slate-200 focus:border-indigo-600'
+              className={`w-full px-4 py-2.5 rounded-xl border text-sm font-medium text-slate-900 outline-none ${
+                errors.phone
+                  ? 'border-rose-400 bg-rose-50/20'
+                  : 'border-slate-200 focus:border-indigo-600'
               }`}
               {...register('phone')}
             />
@@ -938,10 +1482,12 @@ function AddRiderModal({ isOpen, zones = [], onClose, onSuccess }) {
 
           <div className="grid grid-cols-2 gap-3">
             <div>
-              <FormLabel required htmlFor="vehicle_type">Vehicle Type</FormLabel>
-              <select 
+              <FormLabel required htmlFor="vehicle_type">
+                Vehicle Type
+              </FormLabel>
+              <select
                 id="vehicle_type"
-                className="w-full px-4 py-3 rounded-xl border border-slate-200 text-sm font-bold text-slate-900 outline-none focus:border-indigo-600"
+                className="w-full px-4 py-2.5 rounded-xl border border-slate-200 text-sm font-medium text-slate-900 outline-none focus:border-indigo-600"
                 {...register('vehicle_type')}
               >
                 <option value="BIKE">Motorcycle (Bike)</option>
@@ -951,10 +1497,12 @@ function AddRiderModal({ isOpen, zones = [], onClose, onSuccess }) {
             </div>
 
             <div>
-              <FormLabel required htmlFor="zone">Operating Hub</FormLabel>
-              <select 
+              <FormLabel required htmlFor="zone">
+                Operating Hub
+              </FormLabel>
+              <select
                 id="zone"
-                className="w-full px-4 py-3 rounded-xl border border-slate-200 text-sm font-bold text-slate-900 outline-none focus:border-indigo-600"
+                className="w-full px-4 py-2.5 rounded-xl border border-slate-200 text-sm font-medium text-slate-900 outline-none focus:border-indigo-600"
                 {...register('zone')}
               >
                 {availableZones.map((z) => (
@@ -971,12 +1519,14 @@ function AddRiderModal({ isOpen, zones = [], onClose, onSuccess }) {
             <FormLabel required htmlFor="commission_rate" hint="% earned by platform">
               Commission Rate (%)
             </FormLabel>
-            <input 
+            <input
               id="commission_rate"
               type="number"
               step="1"
-              className={`w-full px-4 py-3 rounded-xl border text-sm font-bold text-slate-900 outline-none ${
-                errors.commission_rate ? 'border-rose-400 bg-rose-50/20' : 'border-slate-200 focus:border-indigo-600'
+              className={`w-full px-4 py-2.5 rounded-xl border text-sm font-medium text-slate-900 outline-none tabular-nums ${
+                errors.commission_rate
+                  ? 'border-rose-400 bg-rose-50/20'
+                  : 'border-slate-200 focus:border-indigo-600'
               }`}
               {...register('commission_rate')}
             />
@@ -984,10 +1534,10 @@ function AddRiderModal({ isOpen, zones = [], onClose, onSuccess }) {
           </div>
 
           <div className="pt-3">
-            <button 
-              type="submit" 
+            <button
+              type="submit"
               disabled={isSubmitting}
-              className="w-full py-4 bg-indigo-600 text-white font-black text-xs uppercase tracking-widest rounded-2xl hover:bg-indigo-700 shadow-lg shadow-indigo-200 cursor-pointer flex items-center justify-center gap-2"
+              className="w-full py-3 bg-indigo-600 text-white font-semibold text-xs rounded-xl hover:bg-indigo-700 cursor-pointer flex items-center justify-center gap-2"
             >
               {isSubmitting ? <Loader2 size={16} className="animate-spin" /> : 'Register Courier'}
             </button>

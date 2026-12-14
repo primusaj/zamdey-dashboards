@@ -1,12 +1,9 @@
 import React, { useState, useEffect, useCallback, useMemo, useRef } from 'react';
 import {
   Search,
-  History,
-  ShieldCheck,
   X,
   ShoppingBag,
   User,
-  Loader2,
   Phone,
   Mail,
   RefreshCw,
@@ -15,6 +12,9 @@ import {
   UserPlus,
   UserCheck,
   MapPin,
+  ChevronRight,
+  ChevronLeft,
+  Wallet,
 } from 'lucide-react';
 import { io } from 'socket.io-client';
 import { API_URL, BASE_URL } from '../config';
@@ -75,7 +75,9 @@ function normalizeCustomerRecord(raw, idx) {
       : Array.isArray(raw?.orders)
         ? raw.orders
         : []
-  ).filter((o) => !['CANCELLED', 'REJECTED', 'FAILED'].includes(String(o?.status || '').toUpperCase()));
+  ).filter(
+    (o) => !['CANCELLED', 'REJECTED', 'FAILED'].includes(String(o?.status || '').toUpperCase())
+  );
 
   const orderCount =
     typeof raw?.orders_count === 'number'
@@ -152,12 +154,254 @@ function formatJoinedDate(dateStr) {
   return d.toLocaleDateString([], { month: 'short', day: 'numeric', year: 'numeric' });
 }
 
+function CustomerDetailDrawer({
+  customer,
+  isNew,
+  onClose,
+  onPrev,
+  onNext,
+  hasPrev,
+  hasNext,
+  positionLabel,
+}) {
+  useEffect(() => {
+    const onKeyDown = (e) => {
+      if (e.key === 'Escape') onClose();
+    };
+    window.addEventListener('keydown', onKeyDown);
+    return () => window.removeEventListener('keydown', onKeyDown);
+  }, [onClose]);
+
+  if (!customer) return null;
+
+  const history = Array.isArray(customer.history) ? customer.history : [];
+
+  return (
+    <div
+      className="fixed inset-0 z-[90] flex justify-end bg-slate-950/40 backdrop-blur-[1px]"
+      onClick={onClose}
+    >
+      <aside
+        role="dialog"
+        aria-modal="true"
+        aria-label={`Details for ${customer.name}`}
+        className="w-full max-w-xl bg-white h-full border-l border-slate-200 flex flex-col shadow-2xl"
+        onClick={(e) => e.stopPropagation()}
+      >
+        {/* Top Bar */}
+        <div className="px-6 py-4 border-b border-slate-200 flex items-center justify-between gap-4 shrink-0">
+          <div className="flex items-center gap-3 min-w-0">
+            <div
+              className={`w-10 h-10 rounded-xl flex items-center justify-center shrink-0 border ${
+                customer.isGuest
+                  ? 'bg-amber-50 text-amber-700 border-amber-200'
+                  : isNew
+                    ? 'bg-indigo-50 text-indigo-700 border-indigo-200'
+                    : 'bg-slate-100 text-slate-700 border-slate-200'
+              }`}
+            >
+              {customer.isGuest ? (
+                <UserCheck size={18} />
+              ) : isNew ? (
+                <UserPlus size={18} />
+              ) : (
+                <User size={18} />
+              )}
+            </div>
+            <div className="min-w-0">
+              <h2 className="text-base font-bold text-slate-900 truncate leading-tight">
+                {customer.name}
+              </h2>
+              <p className="text-xs text-slate-500 mt-0.5 truncate">
+                <span>
+                  {customer.isGuest
+                    ? 'Guest Checkout'
+                    : isNew
+                      ? 'New Customer'
+                      : 'Registered Customer'}
+                </span>
+                <span aria-hidden="true"> · </span>
+                <span
+                  className={
+                    customer.isGuest
+                      ? 'text-amber-700 font-medium'
+                      : customer.status === 'Active'
+                        ? 'text-emerald-700 font-medium'
+                        : 'text-rose-700 font-medium'
+                  }
+                >
+                  {customer.isGuest ? 'Guest Profile' : customer.status}
+                </span>
+                {positionLabel && (
+                  <>
+                    <span aria-hidden="true"> · </span>
+                    <span className="tabular-nums">{positionLabel}</span>
+                  </>
+                )}
+              </p>
+            </div>
+          </div>
+
+          <div className="flex items-center gap-1.5 shrink-0">
+            <button
+              type="button"
+              onClick={onPrev}
+              disabled={!hasPrev}
+              aria-label="Previous customer"
+              className="p-2 rounded-lg border border-slate-200 text-slate-600 hover:bg-slate-50 disabled:opacity-35 disabled:cursor-not-allowed transition-colors cursor-pointer"
+            >
+              <ChevronLeft size={16} />
+            </button>
+            <button
+              type="button"
+              onClick={onNext}
+              disabled={!hasNext}
+              aria-label="Next customer"
+              className="p-2 rounded-lg border border-slate-200 text-slate-600 hover:bg-slate-50 disabled:opacity-35 disabled:cursor-not-allowed transition-colors cursor-pointer"
+            >
+              <ChevronRight size={16} />
+            </button>
+            <button
+              type="button"
+              onClick={onClose}
+              aria-label="Close customer details"
+              className="p-2 rounded-lg text-slate-500 hover:text-slate-900 hover:bg-slate-100 transition-colors cursor-pointer ml-1"
+            >
+              <X size={18} />
+            </button>
+          </div>
+        </div>
+
+        {/* Scrollable Content */}
+        <div className="flex-1 overflow-y-auto divide-y divide-slate-100">
+          <section className="px-6 py-5 space-y-4">
+            <h3 className="text-xs font-semibold uppercase tracking-wider text-slate-500">
+              Contact &amp; Account Summary
+            </h3>
+            <dl className="grid grid-cols-1 sm:grid-cols-2 gap-x-6 gap-y-4 text-sm">
+              <div>
+                <dt className="text-xs text-slate-500 flex items-center gap-1.5">
+                  <Phone size={13} className="text-slate-400" />
+                  Phone Number
+                </dt>
+                <dd className="font-semibold text-slate-900 mt-1 tabular-nums">
+                  {customer.phone || 'Not provided'}
+                </dd>
+              </div>
+
+              <div>
+                <dt className="text-xs text-slate-500 flex items-center gap-1.5">
+                  <Mail size={13} className="text-slate-400" />
+                  Email Address
+                </dt>
+                <dd className="font-medium text-slate-800 mt-1 break-all">
+                  {customer.email || 'Not provided'}
+                </dd>
+              </div>
+
+              <div>
+                <dt className="text-xs text-slate-500 flex items-center gap-1.5">
+                  <Calendar size={13} className="text-slate-400" />
+                  {customer.isGuest ? 'Last Order Date' : 'Joined Date'}
+                </dt>
+                <dd className="font-medium text-slate-800 mt-1 tabular-nums">
+                  {formatJoinedDate(customer.created_at)}
+                </dd>
+              </div>
+
+              <div>
+                <dt className="text-xs text-slate-500 flex items-center gap-1.5">
+                  <Wallet size={13} className="text-slate-400" />
+                  Cumulative Spend
+                </dt>
+                <dd className="font-bold text-slate-900 mt-1 tabular-nums">
+                  {customer.ltv.toLocaleString()} XAF · {customer.orders}{' '}
+                  {customer.orders === 1 ? 'order' : 'orders'}
+                </dd>
+              </div>
+
+              {customer.latest_address && (
+                <div className="sm:col-span-2">
+                  <dt className="text-xs text-slate-500 flex items-center gap-1.5">
+                    <MapPin size={13} className="text-slate-400" />
+                    Latest Delivery Address
+                  </dt>
+                  <dd className="font-medium text-slate-800 mt-1">{customer.latest_address}</dd>
+                </div>
+              )}
+            </dl>
+          </section>
+
+          <section className="px-6 py-5 space-y-3">
+            <div className="flex items-center justify-between">
+              <h3 className="text-xs font-semibold uppercase tracking-wider text-slate-500">
+                Order History
+              </h3>
+              <span className="text-xs font-medium text-slate-500 tabular-nums">
+                {history.length} {history.length === 1 ? 'record' : 'records'}
+              </span>
+            </div>
+
+            {history.length === 0 ? (
+              <div className="py-10 text-center bg-slate-50 border border-dashed border-slate-200 rounded-xl">
+                <ShoppingBag size={28} className="mx-auto text-slate-300 mb-2" />
+                <p className="text-xs font-medium text-slate-500">No orders placed yet</p>
+              </div>
+            ) : (
+              <div className="divide-y divide-slate-100 border border-slate-200 rounded-xl overflow-hidden">
+                {history.map((order, idx) => (
+                  <div
+                    key={order?.id ?? idx}
+                    className="px-4 py-3.5 bg-white flex items-center justify-between gap-3"
+                  >
+                    <div className="flex items-center gap-3 min-w-0">
+                      <div className="p-2 bg-slate-50 border border-slate-200 text-indigo-600 rounded-lg shrink-0">
+                        <ShoppingBag size={15} />
+                      </div>
+                      <div className="min-w-0">
+                        <p className="font-semibold text-slate-900 text-xs tabular-nums truncate">
+                          #{String(order?.ticket_number ?? order?.id ?? idx).slice(-6)} ·{' '}
+                          {order?.restaurant_name || 'Vendor'}
+                        </p>
+                        <p className="text-[11px] text-slate-500 truncate mt-0.5">
+                          {order?.created_at ? formatJoinedDate(order.created_at) : 'N/A'}
+                          {order?.delivery_address ? ` · ${order.delivery_address}` : ''}
+                        </p>
+                      </div>
+                    </div>
+                    <div className="text-right shrink-0">
+                      <p className="font-semibold text-slate-900 text-xs tabular-nums">
+                        {`${Number(order?.total_amount || 0).toLocaleString()} XAF`}
+                      </p>
+                      <p
+                        className={`text-[11px] font-semibold mt-0.5 ${
+                          order?.status === 'DELIVERED' || order?.status === 'PAID'
+                            ? 'text-emerald-700'
+                            : order?.status === 'CANCELLED'
+                              ? 'text-rose-700'
+                              : 'text-amber-700'
+                        }`}
+                      >
+                        {String(order?.status || 'UNKNOWN').replace(/_/g, ' ')}
+                      </p>
+                    </div>
+                  </div>
+                ))}
+              </div>
+            )}
+          </section>
+        </div>
+      </aside>
+    </div>
+  );
+}
+
 export default function Customers() {
   const toast = useToast();
   const [searchTerm, setSearchTerm] = useState('');
-  const [segment, setSegment] = useState('All'); // 'All' | 'New' | 'Guests' | 'WithOrders' | 'NoOrders'
-  const [sortBy, setSortBy] = useState('newest'); // 'newest' | 'ltv' | 'orders'
-  const [selectedCustomer, setSelectedCustomer] = useState(null);
+  const [segment, setSegment] = useState('All');
+  const [sortBy, setSortBy] = useState('newest');
+  const [selectedId, setSelectedId] = useState(null);
   const [customers, setCustomers] = useState([]);
   const [guestProfiles, setGuestProfiles] = useState([]);
   const [referenceNow, setReferenceNow] = useState(() => Date.now());
@@ -178,8 +422,6 @@ export default function Customers() {
         }
         const headers = { Authorization: `Bearer ${token}` };
 
-        // Query customer endpoints + /admin/orders so both zero-order signups and
-        // unauthenticated guest checkout orders are tracked in real time.
         const [custRes, usersRoleRes, usersRes, ordersRes] = await Promise.all([
           fetch(`${API_URL}/admin/customers`, { headers, cache: 'no-store' }).catch(() => null),
           fetch(`${API_URL}/admin/users?role=CUSTOMER`, { headers, cache: 'no-store' }).catch(
@@ -223,8 +465,7 @@ export default function Customers() {
             orders: Math.max(existing.orders, normalized.orders),
             ltv: Math.max(existing.ltv, normalized.ltv),
             created_at: existing.created_at || normalized.created_at,
-            history:
-              existing.history?.length > 0 ? existing.history : normalized.history,
+            history: existing.history?.length > 0 ? existing.history : normalized.history,
           });
         };
 
@@ -249,7 +490,6 @@ export default function Customers() {
           usersList.forEach((u) => upsertCustomer(u, true));
         }
 
-        // Aggregate guest checkout orders from /admin/orders (grouped by phone/email/order id)
         const guestMap = new Map();
         if (ordersRes && ordersRes.ok) {
           anySuccess = true;
@@ -267,12 +507,8 @@ export default function Customers() {
               rawOrder?.customer?.name ||
               'Guest Customer';
             const guestPhone =
-              rawOrder?.guest_phone ||
-              rawOrder?.customer_phone ||
-              rawOrder?.phone ||
-              '';
-            const guestEmail =
-              rawOrder?.guest_email || rawOrder?.customer_email || '';
+              rawOrder?.guest_phone || rawOrder?.customer_phone || rawOrder?.phone || '';
+            const guestEmail = rawOrder?.guest_email || rawOrder?.customer_email || '';
 
             const normalizedPhone = guestPhone.replace(/\s+/g, '').trim();
             const groupKey = normalizedPhone
@@ -355,7 +591,6 @@ export default function Customers() {
     [toast]
   );
 
-  // Initial load + 15s polling + real-time Socket.IO refresh for new signups & guest orders
   useEffect(() => {
     fetchCustomers(false);
     const interval = setInterval(() => fetchCustomers(false), 15000);
@@ -460,51 +695,41 @@ export default function Customers() {
     });
   }, [combinedDirectory, customers, guestProfiles, searchTerm, segment, sortBy, referenceNow]);
 
-  if (loading) {
-    return (
-      <div className="p-20 text-center space-y-3">
-        <Loader2 className="animate-spin mx-auto text-slate-400" size={32} />
-        <p className="text-[10px] font-black uppercase tracking-widest text-slate-400">
-          Syncing Customers &amp; Guest Orders...
-        </p>
-      </div>
-    );
-  }
+  const selectedIndex = useMemo(
+    () => filteredCustomers.findIndex((c) => c.id === selectedId),
+    [filteredCustomers, selectedId]
+  );
+  const selectedCustomer = selectedIndex >= 0 ? filteredCustomers[selectedIndex] : null;
 
   return (
-    <div className="space-y-6 animate-in fade-in duration-500 font-sans pb-24 max-w-7xl mx-auto">
-      {/* HEADER & SEARCH */}
-      <div className="flex flex-col lg:flex-row lg:justify-between lg:items-end border-b-2 border-slate-900 pb-6 gap-4">
+    <div className="space-y-6 font-sans pb-24 max-w-7xl mx-auto">
+      {/* Header */}
+      <div className="flex flex-col lg:flex-row lg:justify-between lg:items-end border-b border-slate-200 pb-5 gap-4">
         <div>
-          <h2 className="text-slate-900 font-black text-xl sm:text-2xl uppercase tracking-tighter">
+          <h1 className="text-2xl font-bold text-slate-900 tracking-tight normal-case">
             Customers &amp; Guest Orders
-          </h2>
-          <p className="text-[10px] text-slate-500 font-bold uppercase tracking-widest mt-1">
-            {stats.totalAccounts} Registered Accounts · {stats.guestOrderCount} Guest{' '}
-            {stats.guestOrderCount === 1 ? 'Order' : 'Orders'}
+          </h1>
+          <p className="text-sm text-slate-500 mt-1 tabular-nums">
+            <span>{stats.totalAccounts} registered accounts</span>
+            <span aria-hidden="true"> · </span>
+            <span className="text-indigo-700 font-medium">{stats.recentCount} new (7d)</span>
+            <span aria-hidden="true"> · </span>
+            <span className="text-amber-700 font-medium">
+              {stats.guestOrderCount} guest {stats.guestOrderCount === 1 ? 'order' : 'orders'}
+            </span>
+            <span aria-hidden="true"> · </span>
+            <span className="text-emerald-700 font-medium">
+              {stats.totalLtv.toLocaleString()} XAF spend
+            </span>
           </p>
         </div>
 
-        <div className="flex flex-wrap items-center gap-2.5 w-full lg:w-auto">
-          <div className="relative flex-1 sm:w-72">
-            <Search
-              className="absolute left-3.5 top-1/2 -translate-y-1/2 text-slate-400"
-              size={14}
-            />
-            <input
-              type="text"
-              placeholder="Search name, phone, email, or #ticket..."
-              className="w-full bg-white border border-slate-200 rounded-xl pl-9 pr-4 py-2 text-xs font-bold text-slate-800 outline-none focus:border-slate-900 transition-all shadow-sm min-h-[40px]"
-              value={searchTerm}
-              onChange={(e) => setSearchTerm(e.target.value)}
-            />
-          </div>
-
+        <div className="flex flex-wrap items-center gap-2.5">
           <select
             value={sortBy}
             onChange={(e) => setSortBy(e.target.value)}
             aria-label="Sort customer directory"
-            className="bg-white border border-slate-200 rounded-xl px-3 py-2 text-xs font-bold text-slate-700 outline-none focus:border-slate-900 min-h-[40px] cursor-pointer"
+            className="bg-white border border-slate-200 rounded-xl px-3.5 py-2 text-xs font-semibold text-slate-700 outline-none focus:border-indigo-600 min-h-[42px] cursor-pointer"
           >
             <option value="newest">Newest First</option>
             <option value="ltv">Highest Spend</option>
@@ -514,118 +739,311 @@ export default function Customers() {
           <button
             type="button"
             onClick={() => fetchCustomers(true)}
-            disabled={refreshing}
-            aria-label="Refresh customer directory"
-            className="p-2.5 bg-white border border-slate-200 rounded-xl text-slate-600 hover:text-slate-900 hover:border-slate-300 transition-colors min-h-[40px] min-w-[40px] flex items-center justify-center cursor-pointer"
+            disabled={refreshing || loading}
+            className="px-3.5 py-2 rounded-xl bg-white border border-slate-200 text-slate-700 hover:bg-slate-50 text-xs font-semibold flex items-center justify-center gap-2 min-h-[42px] whitespace-nowrap cursor-pointer transition-colors disabled:opacity-50"
           >
-            <RefreshCw size={15} className={refreshing ? 'animate-spin' : ''} />
+            <RefreshCw size={14} className={refreshing ? 'animate-spin' : ''} />
+            Refresh
           </button>
         </div>
       </div>
 
-      {/* SUMMARY STATS BAR */}
-      <div className="grid grid-cols-2 lg:grid-cols-4 gap-3 sm:gap-4">
-        <div className="bg-white border border-slate-200 rounded-xl p-4">
-          <p className="text-[10px] font-bold text-slate-400 uppercase tracking-widest">
-            Registered Accounts
-          </p>
-          <p className="text-2xl font-black text-slate-900 tabular-nums mt-1">
-            {stats.totalAccounts}
-          </p>
+      {/* Search & Segment Filters */}
+      <div className="flex flex-col lg:flex-row lg:items-center justify-between gap-3">
+        <div className="relative flex-1 max-w-md">
+          <Search
+            className="absolute left-3.5 top-1/2 -translate-y-1/2 text-slate-400 pointer-events-none"
+            size={16}
+          />
+          <input
+            type="text"
+            placeholder="Search name, phone, email, or #ticket..."
+            className="w-full bg-white border border-slate-200 rounded-xl pl-10 pr-9 py-2.5 text-sm text-slate-900 placeholder:text-slate-400 outline-none focus:border-indigo-600 focus:ring-2 focus:ring-indigo-600/15 min-h-[42px]"
+            value={searchTerm}
+            onChange={(e) => setSearchTerm(e.target.value)}
+          />
+          {searchTerm && (
+            <button
+              type="button"
+              onClick={() => setSearchTerm('')}
+              aria-label="Clear search"
+              className="absolute right-2.5 top-1/2 -translate-y-1/2 p-1 text-slate-400 hover:text-slate-700 cursor-pointer"
+            >
+              <X size={15} />
+            </button>
+          )}
         </div>
-        <div className="bg-white border border-slate-200 rounded-xl p-4">
-          <p className="text-[10px] font-bold text-slate-400 uppercase tracking-widest">
-            New (Last 7 Days)
-          </p>
-          <p className="text-2xl font-black text-indigo-600 tabular-nums mt-1">
-            {stats.recentCount}
-          </p>
-        </div>
-        <div className="bg-white border border-slate-200 rounded-xl p-4">
-          <p className="text-[10px] font-bold text-slate-400 uppercase tracking-widest">
-            Guest Orders
-          </p>
-          <p className="text-2xl font-black text-amber-600 tabular-nums mt-1">
-            {stats.guestOrderCount}
-          </p>
-        </div>
-        <div className="bg-white border border-slate-200 rounded-xl p-4">
-          <p className="text-[10px] font-bold text-slate-400 uppercase tracking-widest">
-            Cumulative Spend
-          </p>
-          <p className="text-2xl font-black text-emerald-600 tabular-nums mt-1">
-            {stats.totalLtv.toLocaleString()} XAF
-          </p>
-        </div>
-      </div>
 
-      {/* SEGMENT FILTERS */}
-      <div className="flex items-center gap-1.5 bg-slate-100 p-1 rounded-xl w-full sm:w-max overflow-x-auto">
-        {[
-          { key: 'All', label: `All (${combinedDirectory.length})` },
-          { key: 'Guests', label: `Guest Orders (${stats.guestProfileCount})` },
-          { key: 'New', label: `New Accounts (${stats.recentCount})` },
-          { key: 'NoOrders', label: `0 Orders (${stats.zeroOrderCount})` },
-          { key: 'WithOrders', label: `Ordering (${stats.totalAccounts - stats.zeroOrderCount})` },
-        ].map((tab) => (
-          <button
-            key={tab.key}
-            type="button"
-            onClick={() => setSegment(tab.key)}
-            className={`px-3.5 py-2 rounded-lg text-[10px] font-black uppercase tracking-wider whitespace-nowrap transition-all cursor-pointer ${
-              segment === tab.key
-                ? 'bg-white text-slate-900 shadow-sm'
-                : 'text-slate-500 hover:text-slate-800'
-            }`}
-          >
-            {tab.label}
-          </button>
-        ))}
+        <div
+          role="tablist"
+          aria-label="Filter customer segments"
+          className="flex items-center p-1 bg-slate-100 rounded-xl border border-slate-200/70 overflow-x-auto"
+        >
+          {[
+            { key: 'All', label: `All (${combinedDirectory.length})` },
+            { key: 'Guests', label: `Guest Orders (${stats.guestProfileCount})` },
+            { key: 'New', label: `New (${stats.recentCount})` },
+            { key: 'NoOrders', label: `0 Orders (${stats.zeroOrderCount})` },
+            {
+              key: 'WithOrders',
+              label: `Ordering (${stats.totalAccounts - stats.zeroOrderCount})`,
+            },
+          ].map((tab) => {
+            const isActive = segment === tab.key;
+            return (
+              <button
+                key={tab.key}
+                type="button"
+                role="tab"
+                aria-selected={isActive}
+                onClick={() => setSegment(tab.key)}
+                className={`px-3.5 py-2 rounded-lg text-xs font-semibold whitespace-nowrap shrink-0 min-h-[38px] transition-colors cursor-pointer tabular-nums ${
+                  isActive
+                    ? 'bg-white text-slate-900 shadow-xs'
+                    : 'text-slate-600 hover:text-slate-900'
+                }`}
+              >
+                {tab.label}
+              </button>
+            );
+          })}
+        </div>
       </div>
 
       {loadError && (
         <div className="bg-amber-50 border border-amber-200 rounded-xl p-4 flex flex-col sm:flex-row sm:items-center justify-between gap-3">
-          <div className="flex items-center gap-2.5 text-xs font-bold text-amber-800">
+          <div className="flex items-center gap-2.5 text-xs font-semibold text-amber-800">
             <AlertCircle size={16} className="shrink-0 text-amber-600" />
             <span>{loadError}</span>
           </div>
           <button
             type="button"
             onClick={() => fetchCustomers(true)}
-            className="px-4 py-2 rounded-lg bg-amber-600 text-white text-[10px] font-black uppercase tracking-wider hover:bg-amber-700 cursor-pointer"
+            className="px-4 py-2 rounded-lg bg-amber-600 text-white text-xs font-semibold hover:bg-amber-700 cursor-pointer"
           >
             Retry
           </button>
         </div>
       )}
 
-      {/* CUSTOMER & GUEST LEDGER */}
-      <div className="bg-white border border-slate-200 shadow-sm overflow-x-auto rounded-xl w-full">
-        <table className="w-full text-left min-w-[740px]">
-          <thead className="bg-slate-50 text-[10px] font-black text-slate-400 uppercase tracking-widest border-b border-slate-200">
-            <tr>
-              <th className="px-4 sm:px-6 py-4 whitespace-nowrap">Customer / Guest</th>
-              <th className="px-4 sm:px-6 py-4 whitespace-nowrap">Date</th>
-              <th className="px-4 sm:px-6 py-4 whitespace-nowrap">Spend &amp; Orders</th>
-              <th className="px-4 sm:px-6 py-4 whitespace-nowrap">Account Type</th>
-              <th className="px-4 sm:px-6 py-4 text-right whitespace-nowrap">Orders</th>
-            </tr>
-          </thead>
-          <tbody className="divide-y divide-slate-100">
-            {filteredCustomers.map((customer) => {
-              const isNew =
-                !customer.isGuest && isWithinLast7Days(customer.created_at, referenceNow);
-              return (
-                <tr key={customer.id} className="hover:bg-slate-50/70 transition-colors">
-                  <td className="px-4 sm:px-6 py-4">
-                    <div className="flex items-center gap-3">
+      {/* Table / List */}
+      <div className="bg-white border border-slate-200 rounded-2xl overflow-hidden">
+        {loading ? (
+          <div className="divide-y divide-slate-100">
+            {Array.from({ length: 6 }).map((_, idx) => (
+              <div
+                key={idx}
+                className="px-6 py-4 flex items-center justify-between gap-4 animate-pulse"
+              >
+                <div className="flex items-center gap-3 flex-1 min-w-0">
+                  <div className="w-9 h-9 rounded-lg bg-slate-100 shrink-0" />
+                  <div className="space-y-1.5 flex-1 max-w-xs">
+                    <div className="h-3.5 bg-slate-100 rounded w-2/3" />
+                    <div className="h-3 bg-slate-100 rounded w-1/2" />
+                  </div>
+                </div>
+                <div className="hidden md:block h-3.5 bg-slate-100 rounded w-24" />
+                <div className="hidden md:block h-3.5 bg-slate-100 rounded w-20" />
+                <div className="h-8 bg-slate-100 rounded-lg w-20" />
+              </div>
+            ))}
+          </div>
+        ) : filteredCustomers.length === 0 ? (
+          <div className="p-14 text-center space-y-2">
+            <User size={36} className="mx-auto text-slate-300 mb-2" />
+            <h2 className="text-base font-semibold text-slate-900">
+              No matching customers or guest orders
+            </h2>
+            <p className="text-sm text-slate-500">
+              Try adjusting your search term or switching segments.
+            </p>
+            {(searchTerm || segment !== 'All') && (
+              <button
+                type="button"
+                onClick={() => {
+                  setSearchTerm('');
+                  setSegment('All');
+                }}
+                className="mt-3 px-4 py-2 rounded-xl bg-slate-900 text-white text-xs font-semibold hover:bg-indigo-600 transition-colors cursor-pointer"
+              >
+                Reset filters
+              </button>
+            )}
+          </div>
+        ) : (
+          <>
+            {/* Desktop Table */}
+            <div className="hidden md:block overflow-x-auto">
+              <table className="w-full text-left border-collapse">
+                <thead className="bg-slate-50 border-b border-slate-200">
+                  <tr>
+                    <th className="px-6 py-3.5 font-semibold text-[11px] uppercase tracking-wider text-slate-500">
+                      Customer / Guest
+                    </th>
+                    <th className="px-4 py-3.5 font-semibold text-[11px] uppercase tracking-wider text-slate-500">
+                      Contact
+                    </th>
+                    <th className="px-4 py-3.5 font-semibold text-[11px] uppercase tracking-wider text-slate-500">
+                      Joined / Last Order
+                    </th>
+                    <th className="px-4 py-3.5 text-right font-semibold text-[11px] uppercase tracking-wider text-slate-500">
+                      Orders
+                    </th>
+                    <th className="px-4 py-3.5 text-right font-semibold text-[11px] uppercase tracking-wider text-slate-500">
+                      Spend
+                    </th>
+                    <th className="px-4 py-3.5 font-semibold text-[11px] uppercase tracking-wider text-slate-500">
+                      Account
+                    </th>
+                    <th className="px-6 py-3.5 text-right font-semibold text-[11px] uppercase tracking-wider text-slate-500">
+                      Action
+                    </th>
+                  </tr>
+                </thead>
+                <tbody className="divide-y divide-slate-100 text-sm">
+                  {filteredCustomers.map((customer) => {
+                    const isNew =
+                      !customer.isGuest && isWithinLast7Days(customer.created_at, referenceNow);
+                    const isSelected = selectedId === customer.id;
+
+                    return (
+                      <tr
+                        key={customer.id}
+                        onClick={() => setSelectedId(customer.id)}
+                        tabIndex={0}
+                        onKeyDown={(e) => {
+                          if (e.key === 'Enter' || e.key === ' ') {
+                            e.preventDefault();
+                            setSelectedId(customer.id);
+                          }
+                        }}
+                        className={`transition-colors cursor-pointer focus-visible:outline-none focus-visible:bg-indigo-50/70 ${
+                          isSelected ? 'bg-indigo-50/60' : 'hover:bg-slate-50/90'
+                        }`}
+                      >
+                        <td className="px-6 py-3.5">
+                          <div className="flex items-center gap-3 min-w-0">
+                            <div
+                              className={`w-9 h-9 rounded-lg flex items-center justify-center shrink-0 border ${
+                                customer.isGuest
+                                  ? 'bg-amber-50 text-amber-700 border-amber-200'
+                                  : isNew
+                                    ? 'bg-indigo-50 text-indigo-700 border-indigo-200'
+                                    : 'bg-slate-100 text-slate-600 border-slate-200'
+                              }`}
+                            >
+                              {customer.isGuest ? (
+                                <UserCheck size={16} />
+                              ) : isNew ? (
+                                <UserPlus size={16} />
+                              ) : (
+                                <User size={16} />
+                              )}
+                            </div>
+                            <div className="min-w-0">
+                              <div className="font-semibold text-slate-900 truncate max-w-[210px]">
+                                {customer.name}
+                              </div>
+                              <div className="text-xs text-slate-500 truncate max-w-[210px] tabular-nums">
+                                {customer.isGuest && customer.latestTicket
+                                  ? `Ticket #${customer.latestTicket}`
+                                  : customer.latest_address ||
+                                    (isNew ? 'New account (7d)' : 'Registered account')}
+                              </div>
+                            </div>
+                          </div>
+                        </td>
+
+                        <td className="px-4 py-3.5 whitespace-nowrap">
+                          <div className="text-sm font-medium text-slate-900 tabular-nums">
+                            {customer.phone || 'No phone'}
+                          </div>
+                          {customer.email && (
+                            <div className="text-xs text-slate-500 truncate max-w-[180px]">
+                              {customer.email}
+                            </div>
+                          )}
+                        </td>
+
+                        <td className="px-4 py-3.5 whitespace-nowrap text-xs font-medium text-slate-600 tabular-nums">
+                          {formatJoinedDate(customer.created_at)}
+                        </td>
+
+                        <td className="px-4 py-3.5 text-right whitespace-nowrap font-semibold text-slate-900 tabular-nums">
+                          {customer.orders}
+                        </td>
+
+                        <td className="px-4 py-3.5 text-right whitespace-nowrap font-semibold text-slate-900 tabular-nums">
+                          {customer.ltv.toLocaleString()} XAF
+                        </td>
+
+                        <td className="px-4 py-3.5 whitespace-nowrap">
+                          {customer.isGuest ? (
+                            <div className="text-xs">
+                              <span className="font-semibold text-amber-700">Guest</span>
+                              {customer.latestOrderStatus && (
+                                <>
+                                  <span className="text-slate-300 mx-1.5" aria-hidden="true">
+                                    ·
+                                  </span>
+                                  <span className="text-slate-500">
+                                    {customer.latestOrderStatus.replace(/_/g, ' ')}
+                                  </span>
+                                </>
+                              )}
+                            </div>
+                          ) : (
+                            <span
+                              className={`text-xs font-semibold ${
+                                customer.status === 'Active'
+                                  ? 'text-emerald-700'
+                                  : 'text-rose-700'
+                              }`}
+                            >
+                              {customer.status}
+                            </span>
+                          )}
+                        </td>
+
+                        <td className="px-6 py-3.5 text-right whitespace-nowrap">
+                          <button
+                            type="button"
+                            onClick={(e) => {
+                              e.stopPropagation();
+                              setSelectedId(customer.id);
+                            }}
+                            className="inline-flex items-center gap-1 px-3 py-1.5 rounded-lg border border-slate-200 bg-white text-xs font-semibold text-slate-800 hover:border-indigo-500 hover:text-indigo-600 transition-colors cursor-pointer"
+                          >
+                            Details <ChevronRight size={14} />
+                          </button>
+                        </td>
+                      </tr>
+                    );
+                  })}
+                </tbody>
+              </table>
+            </div>
+
+            {/* Mobile List */}
+            <div className="md:hidden divide-y divide-slate-100">
+              {filteredCustomers.map((customer) => {
+                const isNew =
+                  !customer.isGuest && isWithinLast7Days(customer.created_at, referenceNow);
+                return (
+                  <button
+                    key={customer.id}
+                    type="button"
+                    onClick={() => setSelectedId(customer.id)}
+                    className="w-full text-left px-4 py-4 flex items-center justify-between gap-3 hover:bg-slate-50 active:bg-slate-100 transition-colors cursor-pointer min-h-[68px]"
+                  >
+                    <div className="flex items-center gap-3 min-w-0 flex-1">
                       <div
-                        className={`w-9 h-9 rounded-lg flex items-center justify-center shrink-0 ${
+                        className={`w-10 h-10 rounded-xl flex items-center justify-center shrink-0 border ${
                           customer.isGuest
-                            ? 'bg-amber-50 text-amber-600'
+                            ? 'bg-amber-50 text-amber-700 border-amber-200'
                             : isNew
-                              ? 'bg-indigo-50 text-indigo-600'
-                              : 'bg-slate-100 text-slate-500'
+                              ? 'bg-indigo-50 text-indigo-700 border-indigo-200'
+                              : 'bg-slate-100 text-slate-600 border-slate-200'
                         }`}
                       >
                         {customer.isGuest ? (
@@ -636,234 +1054,54 @@ export default function Customers() {
                           <User size={17} />
                         )}
                       </div>
-                      <div className="min-w-0">
-                        <div className="flex items-center gap-2">
-                          <p className="font-black text-slate-900 text-sm truncate">
-                            {customer.name}
-                          </p>
-                          {isNew && (
-                            <span className="text-[10px] font-extrabold uppercase text-indigo-600">
-                              New
-                            </span>
-                          )}
-                          {customer.isGuest && customer.latestTicket && (
-                            <span className="text-[10px] font-extrabold uppercase text-amber-700 tabular-nums">
-                              #{customer.latestTicket}
-                            </span>
-                          )}
-                        </div>
-                        <p className="text-[11px] font-medium text-slate-500 flex flex-wrap items-center gap-x-2 gap-y-0.5 mt-0.5">
-                          <span className="inline-flex items-center gap-1 tabular-nums">
-                            <Phone size={10} className="shrink-0" /> {customer.phone || 'No phone'}
+                      <div className="min-w-0 flex-1">
+                        <p className="font-semibold text-sm text-slate-900 truncate">
+                          {customer.name}
+                        </p>
+                        <p className="text-xs text-slate-500 mt-0.5 truncate tabular-nums">
+                          <span>{customer.isGuest ? 'Guest' : customer.status}</span>
+                          <span aria-hidden="true"> · </span>
+                          <span>
+                            {customer.orders} {customer.orders === 1 ? 'order' : 'orders'}
                           </span>
-                          {customer.email && (
-                            <>
-                              <span aria-hidden="true">·</span>
-                              <span className="inline-flex items-center gap-1 truncate max-w-[180px]">
-                                <Mail size={10} className="shrink-0" /> {customer.email}
-                              </span>
-                            </>
-                          )}
-                          {customer.latest_address && (
-                            <>
-                              <span aria-hidden="true">·</span>
-                              <span className="inline-flex items-center gap-1 truncate max-w-[200px]">
-                                <MapPin size={10} className="shrink-0" /> {customer.latest_address}
-                              </span>
-                            </>
-                          )}
+                          <span aria-hidden="true"> · </span>
+                          <span>{customer.ltv.toLocaleString()} XAF</span>
                         </p>
                       </div>
                     </div>
-                  </td>
-
-                  <td className="px-4 sm:px-6 py-4 whitespace-nowrap">
-                    <span className="text-xs font-semibold text-slate-600 tabular-nums inline-flex items-center gap-1.5">
-                      <Calendar size={12} className="text-slate-400" />
-                      {formatJoinedDate(customer.created_at)}
-                    </span>
-                  </td>
-
-                  <td className="px-4 sm:px-6 py-4 whitespace-nowrap">
-                    <div className="flex items-center gap-2">
-                      <span className="font-black text-slate-900 tabular-nums text-sm">
-                        {customer.ltv.toLocaleString()} XAF
-                      </span>
-                      <span className="text-[11px] font-bold text-slate-500 tabular-nums">
-                        · {customer.orders} {customer.orders === 1 ? 'order' : 'orders'}
-                      </span>
-                    </div>
-                  </td>
-
-                  <td className="px-4 sm:px-6 py-4 whitespace-nowrap">
-                    {customer.isGuest ? (
-                      <div className="flex flex-col items-start gap-0.5">
-                        <span className="px-2.5 py-1 rounded-md text-[10px] font-black uppercase tracking-wider border bg-amber-50 text-amber-800 border-amber-200">
-                          Guest Checkout
-                        </span>
-                        {customer.latestOrderStatus && (
-                          <span className="text-[9px] font-bold uppercase text-slate-400">
-                            Latest: {customer.latestOrderStatus.replace(/_/g, ' ')}
-                          </span>
-                        )}
-                      </div>
-                    ) : (
-                      <span
-                        className={`px-2.5 py-1 rounded-md text-[10px] font-black uppercase tracking-wider border ${
-                          customer.status === 'Active'
-                            ? 'bg-emerald-50 text-emerald-700 border-emerald-200'
-                            : 'bg-rose-50 text-rose-700 border-rose-200'
-                        }`}
-                      >
-                        {customer.status}
-                      </span>
-                    )}
-                  </td>
-
-                  <td className="px-4 sm:px-6 py-4 text-right space-x-1 whitespace-nowrap">
-                    <button
-                      type="button"
-                      onClick={() => setSelectedCustomer(customer)}
-                      className="p-2 text-slate-400 hover:text-indigo-600 hover:bg-white rounded-lg transition-all border border-transparent hover:border-slate-200 cursor-pointer"
-                      title="View Order History"
-                    >
-                      <History size={16} />
-                    </button>
-                    <button
-                      type="button"
-                      onClick={() =>
-                        toast.info(
-                          customer.isGuest
-                            ? `Guest checkout profile (${customer.phone || 'no phone'}) has ${customer.orders} ${
-                                customer.orders === 1 ? 'order' : 'orders'
-                              }.`
-                            : `${customer.name} account is ${customer.status} (Joined ${formatJoinedDate(
-                                customer.created_at
-                              )}).`,
-                          customer.isGuest ? 'Guest Profile' : 'Customer Account'
-                        )
-                      }
-                      className={`p-2 rounded-lg transition-all border border-transparent cursor-pointer ${
-                        customer.isGuest
-                          ? 'text-amber-600 hover:bg-amber-50'
-                          : customer.status === 'Active'
-                            ? 'text-emerald-600 hover:bg-emerald-50'
-                            : 'text-rose-500 hover:bg-rose-50'
-                      }`}
-                      title="Profile Summary"
-                    >
-                      <ShieldCheck size={16} />
-                    </button>
-                  </td>
-                </tr>
-              );
-            })}
-          </tbody>
-        </table>
-
-        {filteredCustomers.length === 0 && (
-          <div className="p-12 text-center space-y-2">
-            <p className="text-slate-500 text-xs font-black uppercase tracking-widest">
-              No matching customers or guest orders found
-            </p>
-            {(searchTerm || segment !== 'All') && (
-              <button
-                type="button"
-                onClick={() => {
-                  setSearchTerm('');
-                  setSegment('All');
-                }}
-                className="text-xs font-bold text-indigo-600 hover:underline cursor-pointer"
-              >
-                Reset search &amp; filters
-              </button>
-            )}
-          </div>
+                    <ChevronRight size={18} className="text-slate-400 shrink-0" />
+                  </button>
+                );
+              })}
+            </div>
+          </>
         )}
       </div>
 
-      {/* ORDER HISTORY MODAL */}
-      {selectedCustomer &&
-        (() => {
-          const history = Array.isArray(selectedCustomer.history) ? selectedCustomer.history : [];
-          return (
-            <div className="fixed inset-0 z-[100] flex items-center justify-center bg-slate-900/40 backdrop-blur-[2px] p-4">
-              <div className="bg-white w-full max-w-md border border-slate-200 shadow-2xl p-6 sm:p-8 animate-in zoom-in-95 relative rounded-2xl">
-                <button
-                  type="button"
-                  onClick={() => setSelectedCustomer(null)}
-                  className="absolute top-5 right-5 text-slate-400 hover:text-slate-900 transition-colors cursor-pointer"
-                >
-                  <X size={20} />
-                </button>
-
-                <div className="mb-6">
-                  <div className="flex items-center gap-2">
-                    <h3 className="text-xl font-black text-slate-900 tracking-tight">
-                      {selectedCustomer.name}
-                    </h3>
-                    {selectedCustomer.isGuest && (
-                      <span className="px-2 py-0.5 rounded bg-amber-100 text-amber-800 text-[10px] font-black uppercase">
-                        Guest
-                      </span>
-                    )}
-                  </div>
-                  <p className="text-[11px] font-bold text-slate-400 uppercase tracking-widest mt-1">
-                    {selectedCustomer.isGuest ? 'Last order' : 'Joined'}{' '}
-                    {formatJoinedDate(selectedCustomer.created_at)} · Order Audit
-                  </p>
-                </div>
-
-                <div className="space-y-3 max-h-[320px] overflow-y-auto pr-1">
-                  {history.length === 0 ? (
-                    <p className="text-xs font-bold text-slate-400 text-center py-6 uppercase">
-                      No orders placed yet
-                    </p>
-                  ) : (
-                    history.map((order, idx) => (
-                      <div
-                        key={order?.id ?? idx}
-                        className="flex justify-between items-center p-4 bg-slate-50 border border-slate-100 rounded-xl gap-3"
-                      >
-                        <div className="flex items-center gap-3 min-w-0">
-                          <div className="p-2 bg-white text-indigo-600 rounded-lg shadow-sm shrink-0">
-                            <ShoppingBag size={16} />
-                          </div>
-                          <div className="min-w-0">
-                            <p className="font-black text-slate-900 text-xs tabular-nums">
-                              #{String(order?.ticket_number ?? order?.id ?? idx).slice(-6)} ·{' '}
-                              {order?.restaurant_name || 'Vendor'}
-                            </p>
-                            <p className="text-[10px] font-bold text-slate-400 uppercase truncate">
-                              {order?.created_at ? formatJoinedDate(order.created_at) : 'N/A'}
-                              {order?.delivery_address ? ` · ${order.delivery_address}` : ''}
-                            </p>
-                          </div>
-                        </div>
-                        <div className="text-right shrink-0">
-                          <p className="font-black text-slate-900 text-xs tabular-nums">
-                            {`${Number(order?.total_amount || 0).toLocaleString()} XAF`}
-                          </p>
-                          <p
-                            className={`text-[9px] font-black uppercase ${
-                              order?.status === 'DELIVERED' || order?.status === 'PAID'
-                                ? 'text-emerald-600'
-                                : order?.status === 'CANCELLED'
-                                  ? 'text-rose-600'
-                                  : 'text-amber-600'
-                            }`}
-                          >
-                            {String(order?.status || 'UNKNOWN').replace(/_/g, ' ')}
-                          </p>
-                        </div>
-                      </div>
-                    ))
-                  )}
-                </div>
-              </div>
-            </div>
-          );
-        })()}
+      {/* Customer Detail Drawer */}
+      {selectedCustomer && (
+        <CustomerDetailDrawer
+          customer={selectedCustomer}
+          isNew={
+            !selectedCustomer.isGuest &&
+            isWithinLast7Days(selectedCustomer.created_at, referenceNow)
+          }
+          onClose={() => setSelectedId(null)}
+          onPrev={() => {
+            if (selectedIndex > 0) setSelectedId(filteredCustomers[selectedIndex - 1].id);
+          }}
+          onNext={() => {
+            if (selectedIndex < filteredCustomers.length - 1) {
+              setSelectedId(filteredCustomers[selectedIndex + 1].id);
+            }
+          }}
+          hasPrev={selectedIndex > 0}
+          hasNext={selectedIndex >= 0 && selectedIndex < filteredCustomers.length - 1}
+          positionLabel={
+            selectedIndex >= 0 ? `${selectedIndex + 1} of ${filteredCustomers.length}` : ''
+          }
+        />
+      )}
     </div>
   );
 }
