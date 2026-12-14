@@ -1,4 +1,4 @@
-const DEFAULT_BACKEND_URL = 'https://zamdey-backend.onrender.com';
+const DEFAULT_BACKEND_URL = 'https://api.zamdey.com';
 
 const HOP_BY_HOP_HEADERS = [
   'connection',
@@ -12,7 +12,60 @@ const HOP_BY_HOP_HEADERS = [
   'host',
 ];
 
+function isAllowedOrigin(origin) {
+  if (!origin) return false;
+  try {
+    const { protocol, hostname } = new URL(origin);
+    if (hostname === 'localhost' || hostname === '127.0.0.1') {
+      return protocol === 'http:' || protocol === 'https:';
+    }
+    if (protocol !== 'https:') return false;
+    return (
+      hostname === 'zamdey.com' ||
+      hostname.endsWith('.zamdey.com') ||
+      hostname.endsWith('.pages.dev') ||
+      hostname.endsWith('.workers.dev')
+    );
+  } catch {
+    return false;
+  }
+}
+
+function buildCorsHeaders(requestOrigin, env) {
+  const configuredOrigins = (env?.CORS_ALLOWED_ORIGINS || '')
+    .split(',')
+    .map((o) => o.trim())
+    .filter(Boolean);
+
+  const allowed =
+    isAllowedOrigin(requestOrigin) ||
+    (requestOrigin && configuredOrigins.includes(requestOrigin));
+
+  const headers = new Headers();
+  if (allowed) {
+    headers.set('Access-Control-Allow-Origin', requestOrigin);
+    headers.set('Access-Control-Allow-Credentials', 'true');
+  } else if (configuredOrigins.includes('*')) {
+    headers.set('Access-Control-Allow-Origin', '*');
+  }
+  headers.set('Access-Control-Allow-Methods', 'GET, POST, PUT, PATCH, DELETE, OPTIONS, HEAD');
+  headers.set(
+    'Access-Control-Allow-Headers',
+    'Authorization, Content-Type, Accept, Origin, X-Requested-With'
+  );
+  headers.set('Access-Control-Max-Age', '86400');
+  headers.set('Vary', 'Origin');
+  return headers;
+}
+
 async function proxyApiRequest(request, env) {
+  const requestOrigin = request.headers.get('Origin') || '';
+  const corsHeaders = buildCorsHeaders(requestOrigin, env);
+
+  if (request.method.toUpperCase() === 'OPTIONS') {
+    return new Response(null, { status: 204, headers: corsHeaders });
+  }
+
   const backendOrigin = (env?.BACKEND_URL || DEFAULT_BACKEND_URL).replace(/\/+$/, '');
   const incomingUrl = new URL(request.url);
   const targetUrl = `${backendOrigin}${incomingUrl.pathname}${incomingUrl.search}`;
@@ -42,6 +95,9 @@ async function proxyApiRequest(request, env) {
 
   const responseHeaders = new Headers(response.headers);
   responseHeaders.set('Cache-Control', 'no-store');
+  for (const [key, value] of corsHeaders.entries()) {
+    responseHeaders.set(key, value);
+  }
 
   return new Response(response.body, {
     status: response.status,

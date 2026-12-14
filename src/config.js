@@ -1,5 +1,5 @@
 const DEFAULT_BACKEND_ORIGIN =
-  (import.meta.env.VITE_BACKEND_URL || 'https://zamdey-backend.onrender.com')
+  (import.meta.env.VITE_BACKEND_URL || 'https://api.zamdey.com')
     .trim()
     .replace(/\/+$/, '');
 

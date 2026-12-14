@@ -14,12 +14,12 @@ export default defineConfig({
     allowedHosts: true,
     proxy: {
       '/api': {
-        target: 'https://zamdey-backend.onrender.com',
+        target: 'https://api.zamdey.com',
         changeOrigin: true,
         secure: true,
         configure: (proxy) => {
           proxy.on('proxyReq', (proxyReq) => {
-            proxyReq.setHeader('Origin', 'http://localhost:3000');
+            proxyReq.setHeader('Origin', 'https://zamdey.com');
           });
         },
       },
