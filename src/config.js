@@ -1,17 +1,27 @@
-const DEFAULT_BACKEND_ORIGIN = 'https://zamdey-backend.onrender.com';
+const DEFAULT_BACKEND_ORIGIN =
+  (import.meta.env.VITE_BACKEND_URL || 'https://zamdey-backend.onrender.com')
+    .trim()
+    .replace(/\/+$/, '');
+
+const envApiUrl = (import.meta.env.VITE_API_URL || '').trim().replace(/\/+$/, '');
+const envSocketUrl = (import.meta.env.VITE_SOCKET_URL || '').trim().replace(/\/+$/, '');
 
 const useDevProxy =
-  !import.meta.env.VITE_API_URL &&
+  !envApiUrl &&
   import.meta.env.DEV &&
   typeof window !== 'undefined' &&
   window.location.hostname !== 'localhost' &&
   window.location.hostname !== '127.0.0.1';
 
 export const API_URL =
-  import.meta.env.VITE_API_URL || (useDevProxy ? '/api' : `${DEFAULT_BACKEND_ORIGIN}/api`);
+  envApiUrl || (useDevProxy ? '/api' : `${DEFAULT_BACKEND_ORIGIN}/api`);
 
-export const BASE_URL =
-  import.meta.env.VITE_API_URL?.replace(/\/api\/?$/, '') || DEFAULT_BACKEND_ORIGIN;
+const derivedBaseUrl =
+  envApiUrl && envApiUrl !== '/api' && !envApiUrl.startsWith('/')
+    ? envApiUrl.replace(/\/api\/?$/, '')
+    : DEFAULT_BACKEND_ORIGIN;
+
+export const BASE_URL = envSocketUrl || derivedBaseUrl;
 
 export const DEFAULT_ZONES = [
   { id: 'zone-douala-1', name: 'Douala - Akwa / Bonanjo', base_price: 1000, is_active: true, status: 'Active', risk: 'Low', _isFallback: true },

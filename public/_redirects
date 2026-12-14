@@ -1,1 +1,3 @@
-/* /index.html 200
+# Cloudflare Pages automatically serves /index.html for unknown routes (SPA mode)
+# when no 404.html file exists. Avoid `/* /index.html 200` here to prevent
+# Cloudflare `_redirects` infinite-loop validation warnings.
