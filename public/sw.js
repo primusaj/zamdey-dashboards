@@ -7,8 +7,8 @@ self.addEventListener('push', function (event) {
     
     const options = {
       body: data.body || 'You have a new pickup mission available!',
-      icon: '/vite.svg',
-      badge: '/vite.svg',
+      icon: '/assets/aistudio/logo_2d1c7cab.jpeg',
+      badge: '/assets/aistudio/logo_2d1c7cab.jpeg',
       vibrate: [200, 100, 200, 100, 200, 100, 400],
       data: {
         url: data.url || '/'
