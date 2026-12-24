@@ -499,7 +499,13 @@ export default function Riders({ locations = [] }) {
       });
       const data = await res.json().catch(() => ({}));
       if (!res.ok) throw new Error(data.message || data.error || 'Batch payout failed');
-      toast.success(data.message || 'Fleet batch payroll processed.', 'Batch Payout Completed');
+      const msg = String(data.message || '');
+      const isProcessing = res.status === 202 || msg.toLowerCase().includes('processing');
+      if (isProcessing) {
+        toast.info(msg || 'Fleet batch payroll submitted and is processing.', 'Payroll Processing');
+      } else {
+        toast.success(msg || 'Fleet batch payroll completed.', 'Batch Payout Completed');
+      }
       setConfirmBatchOpen(false);
       await fetchRiders(false);
     } catch (error) {

@@ -1,4 +1,4 @@
-import React, { useState, useEffect, useMemo, useCallback } from 'react';
+import React, { useState, useEffect, useMemo, useCallback, useRef } from 'react';
 import {
   Wallet,
   History,
@@ -41,21 +41,21 @@ const riderMomoSchema = z.object({
     .max(80, 'Account holder name cannot exceed 80 characters'),
 });
 
-function getRiderPayoutStatusBadge(status) {
+function getRiderPayoutStatusMeta(status) {
   const s = String(status || 'PENDING').toUpperCase();
   if (s === 'COMPLETED' || s === 'PAID' || s === 'APPROVED') {
-    return { className: 'bg-emerald-50 text-emerald-700', label: 'Paid', kind: 'PAID' };
+    return { textClass: 'text-emerald-700', label: 'Paid', kind: 'PAID' };
   }
   if (s === 'CANCELLED' || s === 'REJECTED') {
-    return { className: 'bg-rose-50 text-rose-700', label: 'Refunded', kind: 'REJECTED' };
+    return { textClass: 'text-rose-700', label: 'Refunded', kind: 'REJECTED' };
   }
   if (s === 'FAILED') {
-    return { className: 'bg-rose-50 text-rose-700', label: 'Failed', kind: 'FAILED' };
+    return { textClass: 'text-rose-700', label: 'Failed', kind: 'FAILED' };
   }
   if (s === 'PROCESSING') {
-    return { className: 'bg-blue-50 text-blue-700', label: 'Processing', kind: 'PROCESSING' };
+    return { textClass: 'text-blue-700', label: 'Processing', kind: 'PROCESSING' };
   }
-  return { className: 'bg-amber-50 text-amber-700', label: 'Pending', kind: 'PENDING' };
+  return { textClass: 'text-amber-700', label: 'Pending', kind: 'PENDING' };
 }
 
 export default function RiderEarnings({ user }) {
@@ -69,66 +69,69 @@ export default function RiderEarnings({ user }) {
   const [isWithdrawModalOpen, setIsWithdrawModalOpen] = useState(false);
   const [isMomoModalOpen, setIsMomoModalOpen] = useState(false);
 
-  const fetchEarnings = useCallback(async (manual = false) => {
-    if (manual) setRefreshing(true);
-    try {
-      const token = localStorage.getItem('token');
-      if (!token) {
+  const fetchEarnings = useCallback(
+    async (manual = false) => {
+      if (manual) setRefreshing(true);
+      try {
+        const token = localStorage.getItem('token');
+        if (!token) {
+          setLoading(false);
+          setRefreshing(false);
+          return;
+        }
+        const headers = { Authorization: `Bearer ${token}` };
+
+        const [profileRes, requestsRes] = await Promise.all([
+          fetch(`${API_URL}/rider/profile`, { headers }),
+          fetch(`${API_URL}/rider/payout-requests`, { headers }).catch(() => null),
+        ]);
+
+        let profileData = null;
+        if (profileRes.ok) {
+          profileData = await profileRes.json();
+          setRider(profileData);
+
+          const fullName = profileData?.user?.full_name;
+          const orderParams = new URLSearchParams({ status: 'DELIVERED' });
+          if (profileData?.id) orderParams.set('riderId', profileData.id);
+          if (fullName) orderParams.set('rider', fullName);
+          const ordersUrl = `${API_URL}/orders?${orderParams.toString()}`;
+
+          const ordersRes = await fetch(ordersUrl, { headers });
+          if (ordersRes.ok) {
+            const ordersData = await ordersRes.json();
+            const list = Array.isArray(ordersData) ? ordersData : [];
+            const myDelivered = list.filter(
+              (o) => o.status === 'DELIVERED' && (!o.rider_id || o.rider_id === profileData.id)
+            );
+            setHistory(myDelivered);
+          }
+        }
+
+        if (requestsRes && requestsRes.ok) {
+          const reqData = await requestsRes.json();
+          const reqList = Array.isArray(reqData) ? reqData : reqData?.requests || [];
+          setPayoutRequests(reqList);
+        } else if (Array.isArray(profileData?.payout_requests)) {
+          setPayoutRequests(profileData.payout_requests);
+        }
+      } catch (error) {
+        console.error('Earnings sync error:', error);
+        if (manual) {
+          toast.error('Could not sync latest wallet balance.', 'Sync Error');
+        }
+      } finally {
         setLoading(false);
         setRefreshing(false);
-        return;
       }
-      const headers = { Authorization: `Bearer ${token}` };
-
-      const [profileRes, requestsRes] = await Promise.all([
-        fetch(`${API_URL}/rider/profile`, { headers }),
-        fetch(`${API_URL}/rider/payout-requests`, { headers }).catch(() => null),
-      ]);
-
-      let profileData = null;
-      if (profileRes.ok) {
-        profileData = await profileRes.json();
-        setRider(profileData);
-
-        const fullName = profileData?.user?.full_name;
-        const ordersUrl = fullName
-          ? `${API_URL}/orders?rider=${encodeURIComponent(fullName)}&status=DELIVERED`
-          : `${API_URL}/orders?status=DELIVERED`;
-
-        const ordersRes = await fetch(ordersUrl, { headers });
-        if (ordersRes.ok) {
-          const ordersData = await ordersRes.json();
-          const list = Array.isArray(ordersData) ? ordersData : [];
-          const myDelivered = list.filter(
-            (o) => o.status === 'DELIVERED' && (!o.rider_id || o.rider_id === profileData.id)
-          );
-          setHistory(myDelivered);
-        }
-      }
-
-      if (requestsRes && requestsRes.ok) {
-        const reqData = await requestsRes.json();
-        const reqList = Array.isArray(reqData) ? reqData : reqData?.requests || [];
-        setPayoutRequests(reqList);
-      } else if (Array.isArray(profileData?.payout_requests)) {
-        setPayoutRequests(profileData.payout_requests);
-      }
-    } catch (error) {
-      console.error('Earnings sync error:', error);
-      if (manual) {
-        toast.error('Could not sync latest wallet balance.', 'Sync Error');
-      }
-    } finally {
-      setLoading(false);
-      setRefreshing(false);
-    }
-  }, [toast]);
+    },
+    [toast]
+  );
 
   useEffect(() => {
     fetchEarnings(false);
   }, [fetchEarnings]);
 
-  // Real-time refresh on payout approval / payroll execution
   useEffect(() => {
     const token = localStorage.getItem('token');
     if (!token) return undefined;
@@ -174,76 +177,81 @@ export default function RiderEarnings({ user }) {
   const pendingTotal = useMemo(
     () =>
       payoutRequests
-        .filter((r) => r.status === 'PENDING')
+        .filter((r) => ['PENDING', 'PROCESSING'].includes(String(r.status || '').toUpperCase()))
         .reduce((sum, r) => sum + (Number(r.amount) || 0), 0),
     [payoutRequests]
   );
 
   if (loading) {
     return (
-      <div className="h-64 flex items-center justify-center">
-        <Loader2 className="animate-spin text-slate-900" size={28} />
+      <div className="max-w-[520px] mx-auto space-y-5 px-1 sm:px-4 pt-2 pb-24">
+        <div className="h-64 bg-slate-900/90 rounded-2xl animate-pulse" />
+        <div className="h-28 bg-white border border-slate-200 rounded-2xl animate-pulse" />
+        <div className="h-28 bg-white border border-slate-200 rounded-2xl animate-pulse" />
       </div>
     );
   }
 
   return (
-    <div className="max-w-[520px] mx-auto space-y-5 sm:space-y-6 pb-24 px-1 sm:px-4 font-sans pt-2">
-      {/* WALLET */}
-      <div className="bg-slate-900 p-6 sm:p-8 rounded-3xl text-white shadow-xl relative overflow-hidden">
-        <div className="flex justify-between items-start mb-4">
+    <div className="max-w-[520px] mx-auto space-y-5 pb-24 px-1 sm:px-4 font-sans pt-2">
+      {/* Wallet Summary */}
+      <div className="bg-slate-900 p-6 rounded-2xl border border-slate-800 text-white">
+        <div className="flex justify-between items-start gap-3 mb-3">
           <div>
-            <p className="text-[11px] font-bold uppercase tracking-wider text-slate-400">
-              Available Balance
-            </p>
+            <p className="text-xs font-medium text-slate-400">Available Balance</p>
             {pendingTotal > 0 && (
-              <p className="text-[11px] text-amber-300 font-semibold mt-0.5">
-                {pendingTotal.toLocaleString()} FRS pending admin payout
+              <p className="text-xs text-amber-300 font-medium mt-0.5 tabular-nums">
+                {Math.round(pendingTotal).toLocaleString()} FRS in active payout
               </p>
             )}
           </div>
-          <div className="flex items-center gap-2">
+          <div className="flex items-center gap-2 shrink-0">
             <button
               type="button"
               onClick={() => fetchEarnings(true)}
               disabled={refreshing}
               aria-label="Refresh wallet"
-              className="bg-white/10 hover:bg-white/20 p-2 rounded-full transition-colors cursor-pointer"
+              className="w-9 h-9 bg-white/10 hover:bg-white/20 rounded-xl flex items-center justify-center transition-colors cursor-pointer disabled:opacity-50"
             >
-              <RefreshCw size={15} className={refreshing ? 'animate-spin text-emerald-400' : 'text-slate-300'} />
+              <RefreshCw
+                size={15}
+                className={refreshing ? 'animate-spin text-emerald-400' : 'text-slate-300'}
+              />
             </button>
-            <div className="bg-emerald-500/20 p-2 rounded-full">
-              <Wallet size={20} className="text-emerald-400" />
+            <div className="w-9 h-9 bg-emerald-500/20 rounded-xl flex items-center justify-center">
+              <Wallet size={18} className="text-emerald-400" />
             </div>
           </div>
         </div>
 
-        <h3 className="text-3xl sm:text-4xl font-extrabold tabular-nums tracking-tight mb-2">
-          {walletBalance.toLocaleString()} FRS
+        <h3 className="text-3xl sm:text-4xl font-bold tabular-nums tracking-tight mb-1.5">
+          {walletBalance.toLocaleString()}{' '}
+          <span className="text-base font-medium text-slate-400">FRS</span>
         </h3>
         <p className="text-xs text-slate-400 mb-5">
-          Request cash-out anytime (min 1,000 FRS) to your verified Mobile Money account
+          Request cash-out anytime (min 1,000 FRS) to your verified Mobile Money account.
         </p>
 
         <div className="bg-white/10 border border-white/10 rounded-xl p-3.5 mb-5 flex items-center justify-between gap-3">
           <div className="flex items-center gap-2.5 min-w-0">
-            <Smartphone size={16} className={hasMoMoDetails ? 'text-emerald-400 shrink-0' : 'text-amber-400 shrink-0'} />
+            <Smartphone
+              size={16}
+              className={hasMoMoDetails ? 'text-emerald-400 shrink-0' : 'text-amber-400 shrink-0'}
+            />
             <div className="min-w-0">
               {hasMoMoDetails ? (
                 <>
-                  <p className="text-xs font-bold text-white truncate">
+                  <p className="text-xs font-semibold text-white truncate tabular-nums">
                     {rider.momo_provider} · {rider.momo_number}
                   </p>
-                  <p className="text-[11px] text-slate-300 truncate">
-                    {rider.momo_account_name}
-                  </p>
+                  <p className="text-xs text-slate-300 truncate">{rider.momo_account_name}</p>
                 </>
               ) : (
                 <>
-                  <p className="text-xs font-bold text-amber-200">
+                  <p className="text-xs font-semibold text-amber-200">
                     MoMo payout details incomplete
                   </p>
-                  <p className="text-[11px] text-slate-300">
+                  <p className="text-xs text-slate-300">
                     Add provider, number, and account name to cash out
                   </p>
                 </>
@@ -253,128 +261,130 @@ export default function RiderEarnings({ user }) {
           <button
             type="button"
             onClick={() => setIsMomoModalOpen(true)}
-            className="text-[11px] font-bold px-2.5 py-1.5 rounded-lg bg-white/15 hover:bg-white/25 text-white shrink-0 inline-flex items-center gap-1 cursor-pointer transition-colors"
+            className="text-xs font-semibold px-3 py-1.5 rounded-lg bg-white/15 hover:bg-white/25 text-white shrink-0 inline-flex items-center gap-1 cursor-pointer transition-colors whitespace-nowrap"
           >
-            <Pencil size={11} /> {hasMoMoDetails ? 'Edit' : 'Set MoMo'}
+            <Pencil size={12} /> {hasMoMoDetails ? 'Edit' : 'Set MoMo'}
           </button>
         </div>
 
         <button
           type="button"
           onClick={() => setIsWithdrawModalOpen(true)}
-          className="w-full bg-emerald-500 hover:bg-emerald-400 text-white py-3.5 rounded-xl font-bold text-xs uppercase tracking-wider transition-colors min-h-[46px] cursor-pointer flex items-center justify-center gap-2 shadow-lg shadow-emerald-950/30"
+          className="w-full bg-emerald-500 hover:bg-emerald-400 text-slate-950 py-3 rounded-xl font-semibold text-xs transition-colors min-h-[44px] cursor-pointer flex items-center justify-center gap-2"
         >
           <Banknote size={16} /> Request Withdrawal
         </button>
 
-        <div className="flex items-center gap-2 mt-5 justify-center opacity-70">
-          <ShieldCheck size={12} className="text-emerald-400" />
-          <span className="text-[11px] font-medium">
-            Disbursed via MTN MoMo &amp; Orange Money
-          </span>
+        <div className="flex items-center gap-1.5 mt-4 justify-center text-slate-400">
+          <ShieldCheck size={13} className="text-emerald-400" />
+          <span className="text-xs">Disbursed via MTN MoMo &amp; Orange Money</span>
         </div>
       </div>
 
-      {/* WITHDRAWAL REQUESTS */}
-      <div className="space-y-3">
-        <h4 className="text-xs font-bold text-slate-900 uppercase tracking-wider flex items-center gap-2 px-1">
-          <Banknote size={14} className="text-emerald-600" /> Withdrawal Requests ({payoutRequests.length})
-        </h4>
+      {/* Withdrawal Requests */}
+      <section className="space-y-3">
+        <div className="flex items-center justify-between px-1">
+          <h4 className="text-sm font-bold text-slate-900 flex items-center gap-2">
+            <Banknote size={15} className="text-emerald-600" /> Withdrawal Requests
+          </h4>
+          <span className="text-xs text-slate-500 tabular-nums">{payoutRequests.length} total</span>
+        </div>
 
         {payoutRequests.length > 0 ? (
-          payoutRequests.map((req) => {
-            const badge = getRiderPayoutStatusBadge(req.status);
-            return (
-            <div
-              key={req.id}
-              className="bg-white border border-slate-200 rounded-2xl p-4 flex justify-between items-center shadow-sm gap-3"
-            >
-              <div className="min-w-0">
-                <p className="text-sm font-extrabold text-slate-900 tabular-nums">
-                  {Math.round(Number(req.amount) || 0).toLocaleString()} FRS
-                </p>
-                <p className="text-[11px] text-slate-500 truncate mt-0.5">
-                  {req.momo_provider || rider?.momo_provider || 'MoMo'} · {req.momo_number || rider?.momo_number || 'Configured'}
-                </p>
-                <p className="text-[10px] text-slate-400 mt-0.5">
-                  {new Date(req.created_at).toLocaleString()}
-                </p>
-              </div>
-              <div className="shrink-0 text-right">
-                <span className={`inline-flex items-center gap-1 px-2.5 py-1 rounded-lg ${badge.className} text-[10px] font-bold uppercase`}>
-                  {badge.kind === 'PAID' ? (
-                    <CheckCircle2 size={12} />
-                  ) : badge.kind === 'REJECTED' || badge.kind === 'FAILED' ? (
-                    <XCircle size={12} />
-                  ) : badge.kind === 'PROCESSING' ? (
-                    <Loader2 size={12} className="animate-spin" />
-                  ) : (
-                    <Clock size={12} />
-                  )}
-                  {badge.label}
-                </span>
-              </div>
-            </div>
-            );
-          })
+          <div className="bg-white border border-slate-200 rounded-2xl divide-y divide-slate-100 overflow-hidden">
+            {payoutRequests.map((req) => {
+              const statusMeta = getRiderPayoutStatusMeta(req.status);
+              const provider = req.momo_provider || rider?.momo_provider || 'MoMo';
+              const number = req.momo_number || rider?.momo_number || 'Configured';
+              const accountName = req.momo_account_name || rider?.momo_account_name;
+              return (
+                <div key={req.id} className="p-4 flex justify-between items-start gap-3">
+                  <div className="min-w-0">
+                    <p className="text-sm font-bold text-slate-900 tabular-nums">
+                      {Math.round(Number(req.amount) || 0).toLocaleString()} FRS
+                    </p>
+                    <p className="text-xs text-slate-600 truncate mt-0.5 tabular-nums">
+                      {provider} · {number}
+                      {accountName ? ` (${accountName})` : ''}
+                    </p>
+                    <p className="text-[11px] text-slate-400 mt-0.5 tabular-nums">
+                      {new Date(req.created_at).toLocaleString()}
+                      {req.processed_at
+                        ? ` · Settled ${new Date(req.processed_at).toLocaleDateString()}`
+                        : ''}
+                    </p>
+                  </div>
+                  <span
+                    className={`shrink-0 inline-flex items-center gap-1 text-xs font-semibold ${statusMeta.textClass}`}
+                  >
+                    {statusMeta.kind === 'PAID' ? (
+                      <CheckCircle2 size={13} />
+                    ) : statusMeta.kind === 'REJECTED' || statusMeta.kind === 'FAILED' ? (
+                      <XCircle size={13} />
+                    ) : statusMeta.kind === 'PROCESSING' ? (
+                      <Loader2 size={13} className="animate-spin" />
+                    ) : (
+                      <Clock size={13} />
+                    )}
+                    {statusMeta.label}
+                  </span>
+                </div>
+              );
+            })}
+          </div>
         ) : (
-          <div className="text-center py-6 bg-white rounded-2xl border border-dashed border-slate-200">
-            <p className="text-xs font-semibold text-slate-400">
-              No withdrawal requests submitted yet
-            </p>
+          <div className="text-center py-8 bg-white rounded-2xl border border-slate-200 px-4">
+            <p className="text-xs font-medium text-slate-500">No withdrawal requests submitted yet.</p>
           </div>
         )}
-      </div>
+      </section>
 
-      {/* COMPLETED DELIVERIES HISTORY */}
-      <div className="space-y-3.5">
-        <h4 className="text-xs font-bold text-slate-900 uppercase tracking-wider flex items-center gap-2 px-1">
-          <History size={14} className="text-slate-400" /> Completed Deliveries ({history.length})
-        </h4>
+      {/* Completed Deliveries History */}
+      <section className="space-y-3">
+        <div className="flex items-center justify-between px-1">
+          <h4 className="text-sm font-bold text-slate-900 flex items-center gap-2">
+            <History size={15} className="text-slate-500" /> Completed Deliveries
+          </h4>
+          <span className="text-xs text-slate-500 tabular-nums">{history.length} total</span>
+        </div>
 
         {history.length > 0 ? (
-          history.map((order) => (
-            <div
-              key={order.id}
-              className="bg-white border border-slate-200 rounded-2xl p-4 sm:p-5 flex justify-between items-center shadow-sm"
-            >
-              <div className="flex items-center gap-3.5 min-w-0">
-                <div className="w-10 h-10 bg-emerald-50 rounded-full flex items-center justify-center text-emerald-600 shrink-0">
-                  <CheckCircle2 size={18} />
+          <div className="bg-white border border-slate-200 rounded-2xl divide-y divide-slate-100 overflow-hidden">
+            {history.map((order) => (
+              <div key={order.id} className="p-4 flex justify-between items-center gap-3">
+                <div className="flex items-center gap-3 min-w-0">
+                  <div className="w-9 h-9 bg-emerald-50 border border-emerald-200 rounded-xl flex items-center justify-center text-emerald-700 shrink-0">
+                    <CheckCircle2 size={16} />
+                  </div>
+                  <div className="min-w-0">
+                    <p className="text-sm font-semibold text-slate-900 truncate max-w-[190px]">
+                      {typeof order.restaurant === 'string'
+                        ? order.restaurant
+                        : order.restaurant?.restaurant_name || order.restaurant_name || 'Delivery'}
+                    </p>
+                    <p className="text-xs text-slate-500 tabular-nums">
+                      #{order.ticket_number || order.ticket || order.id?.slice(0, 8)}
+                    </p>
+                  </div>
                 </div>
-                <div className="min-w-0">
-                  <p className="text-xs font-bold text-slate-900 truncate max-w-[180px]">
-                    {typeof order.restaurant === 'string'
-                      ? order.restaurant
-                      : order.restaurant?.restaurant_name ||
-                        order.restaurant_name ||
-                        'Delivery'}
+                <div className="text-right shrink-0 tabular-nums">
+                  <p className="text-sm font-bold text-emerald-700">
+                    + {Math.round(Number(order.rider_profit ?? order.delivery_fee ?? 0)).toLocaleString()} FRS
                   </p>
-                  <p className="text-[11px] font-mono text-slate-500">
-                    #{order.ticket_number || order.ticket || order.id?.slice(0, 8)}
+                  <p className="text-[11px] text-slate-400">
+                    {new Date(order.updated_at || order.created_at || Date.now()).toLocaleDateString()}
                   </p>
                 </div>
               </div>
-              <div className="text-right shrink-0">
-                <p className="text-sm font-extrabold text-emerald-600 tabular-nums">
-                  + {Math.round(Number(order.rider_profit ?? order.delivery_fee ?? 0)).toLocaleString()} FRS
-                </p>
-                <p className="text-[11px] text-slate-400">
-                  {new Date(order.updated_at || order.created_at || Date.now()).toLocaleDateString()}
-                </p>
-              </div>
-            </div>
-          ))
+            ))}
+          </div>
         ) : (
-          <div className="text-center py-10 bg-white rounded-2xl border border-dashed border-slate-200">
-            <p className="text-xs font-semibold text-slate-400">
-              No completed deliveries yet
-            </p>
+          <div className="text-center py-10 bg-white rounded-2xl border border-slate-200 px-4">
+            <p className="text-xs font-medium text-slate-500">No completed deliveries yet.</p>
           </div>
         )}
-      </div>
+      </section>
 
-      {/* REQUEST WITHDRAWAL MODAL */}
       <RiderWithdrawalModal
         isOpen={isWithdrawModalOpen}
         onClose={() => setIsWithdrawModalOpen(false)}
@@ -392,7 +402,6 @@ export default function RiderEarnings({ user }) {
         }}
       />
 
-      {/* EDIT MOMO DETAILS MODAL */}
       <RiderMoMoModal
         isOpen={isMomoModalOpen}
         onClose={() => setIsMomoModalOpen(false)}
@@ -418,6 +427,7 @@ function RiderWithdrawalModal({
 }) {
   const toast = useToast();
   const [submittingLock, setSubmittingLock] = useState(false);
+  const inFlightRef = useRef(false);
   const balance = Math.max(0, Math.floor(Number(maxEarnings) || 0));
   const hasMoMoDetails = Boolean(
     rider?.momo_provider && rider?.momo_number && rider?.momo_account_name
@@ -426,8 +436,7 @@ function RiderWithdrawalModal({
   const withdrawSchema = useMemo(
     () =>
       z.object({
-        amount: z
-          .coerce
+        amount: z.coerce
           .number({ invalid_type_error: 'Amount must be a numeric number' })
           .int('Withdrawal amount must be a whole FRS amount')
           .min(1000, 'Minimum withdrawal amount is 1,000 FRS')
@@ -459,12 +468,13 @@ function RiderWithdrawalModal({
   }, [isOpen, balance, reset]);
 
   const onSubmit = async (values) => {
-    if (submittingLock) return;
+    if (inFlightRef.current || submittingLock) return;
     if (balance < 1000) {
       toast.warning('Minimum withdrawal is 1,000 FRS.', 'Insufficient Balance');
       return;
     }
 
+    inFlightRef.current = true;
     setSubmittingLock(true);
     try {
       const token = localStorage.getItem('token');
@@ -500,6 +510,7 @@ function RiderWithdrawalModal({
     } catch {
       toast.error('Network error submitting withdrawal request. Please retry.', 'Connection Error');
     } finally {
+      inFlightRef.current = false;
       setSubmittingLock(false);
     }
   };
@@ -507,92 +518,117 @@ function RiderWithdrawalModal({
   if (!isOpen) return null;
 
   return (
-    <div className="fixed inset-0 z-[100] flex items-center justify-center p-3 sm:p-4">
+    <div className="fixed inset-0 z-[100] flex items-center justify-center p-4">
       <div
-        className="absolute inset-0 bg-slate-900/60 backdrop-blur-sm animate-in fade-in"
+        className="absolute inset-0 bg-slate-950/50 backdrop-blur-[1px]"
         onClick={() => !isSubmitting && onClose()}
       />
 
-      <div className="bg-white rounded-2xl sm:rounded-3xl w-full max-w-md relative z-10 shadow-2xl border border-slate-100 overflow-hidden max-h-[90vh] flex flex-col">
-        <div className="p-5 sm:p-6 bg-slate-900 text-white flex justify-between items-center shrink-0">
+      <div
+        role="dialog"
+        aria-modal="true"
+        className="bg-white rounded-2xl w-full max-w-md relative z-10 shadow-2xl border border-slate-200 overflow-hidden max-h-[90vh] flex flex-col"
+      >
+        <div className="px-6 py-5 bg-slate-900 text-white flex justify-between items-center shrink-0">
           <div>
-            <h3 className="text-lg sm:text-xl font-black uppercase tracking-tight">Request Withdrawal</h3>
-            <p className="text-[11px] font-bold text-emerald-400 mt-0.5">
+            <h3 className="text-base font-bold leading-tight">Request Withdrawal</h3>
+            <p className="text-xs font-medium text-emerald-400 mt-0.5 tabular-nums">
               Available: {balance.toLocaleString()} FRS
             </p>
           </div>
           <button
             type="button"
+            disabled={isSubmitting}
             onClick={() => !isSubmitting && onClose()}
-            className="w-9 h-9 bg-slate-800 rounded-xl flex items-center justify-center text-slate-400 hover:text-white transition-colors cursor-pointer"
+            aria-label="Close modal"
+            className="w-8 h-8 bg-white/15 hover:bg-white/25 rounded-lg flex items-center justify-center text-white transition-colors cursor-pointer disabled:opacity-50"
           >
-            <X size={18} />
+            <X size={16} />
           </button>
         </div>
 
-        <div className="p-5 sm:p-6 overflow-y-auto flex-1">
+        <div className="p-6 overflow-y-auto flex-1">
           {!hasMoMoDetails ? (
-            <div className="bg-rose-50 border border-rose-200 rounded-2xl p-6 text-center space-y-4">
-              <AlertCircle className="mx-auto text-rose-500" size={34} />
+            <div className="bg-rose-50 border border-rose-200 rounded-xl p-5 text-center space-y-4">
+              <AlertCircle className="mx-auto text-rose-600" size={28} />
               <div>
-                <h4 className="text-sm font-bold text-rose-900 uppercase">Missing MoMo Payout Info</h4>
+                <h4 className="text-sm font-semibold text-rose-900">Missing MoMo Payout Info</h4>
                 <p className="text-xs text-rose-700 mt-1">
-                  Configure your Mobile Money provider, number, and registered account holder name before requesting a withdrawal.
+                  Configure your Mobile Money provider, number, and registered account holder name
+                  before requesting a withdrawal.
                 </p>
               </div>
               <button
                 type="button"
                 onClick={onOpenMomoSettings}
-                className="w-full py-3 rounded-xl bg-slate-900 text-white text-xs font-bold uppercase tracking-wider hover:bg-indigo-700 transition-colors cursor-pointer"
+                className="w-full py-2.5 rounded-xl bg-slate-900 text-white text-xs font-semibold hover:bg-indigo-700 transition-colors min-h-[42px] cursor-pointer"
               >
-                Configure MoMo Details Now
+                Configure MoMo Details
               </button>
             </div>
           ) : balance < 1000 ? (
-            <div className="bg-amber-50 border border-amber-200 rounded-2xl p-6 text-center">
-              <AlertCircle className="mx-auto text-amber-500 mb-2" size={34} />
-              <h4 className="text-sm font-bold text-amber-900 uppercase">Minimum 1,000 FRS Required</h4>
-              <p className="text-xs text-amber-800 mt-1">
-                Your available balance is <b>{balance.toLocaleString()} FRS</b>. Complete more deliveries to reach 1,000 FRS.
+            <div className="bg-amber-50 border border-amber-200 rounded-xl p-5 text-center space-y-1.5">
+              <AlertCircle className="mx-auto text-amber-600 mb-1" size={28} />
+              <h4 className="text-sm font-semibold text-amber-900">Minimum 1,000 FRS Required</h4>
+              <p className="text-xs text-amber-800">
+                Your available balance is{' '}
+                <strong className="tabular-nums">{balance.toLocaleString()} FRS</strong>. Complete
+                more deliveries to reach 1,000 FRS.
               </p>
             </div>
           ) : (
-            <form onSubmit={handleSubmit(onSubmit)} className="space-y-5">
-              <div className="bg-slate-50 p-4 rounded-2xl border border-slate-200 flex items-center justify-between gap-3">
+            <form
+              onSubmit={(e) => {
+                if (inFlightRef.current) {
+                  e.preventDefault();
+                  return;
+                }
+                handleSubmit(onSubmit)(e);
+              }}
+              className="space-y-4"
+            >
+              <div className="bg-slate-50 p-4 rounded-xl border border-slate-200 flex items-center justify-between gap-3">
                 <div className="min-w-0">
-                  <p className="text-[10px] font-bold text-slate-400 uppercase tracking-wider">
-                    Verified MoMo Destination
-                  </p>
-                  <p className="text-sm font-bold text-slate-900 truncate mt-0.5">
+                  <p className="text-[11px] font-medium text-slate-500">Verified MoMo Destination</p>
+                  <p className="text-sm font-semibold text-slate-900 truncate mt-0.5">
                     {rider.momo_account_name}
                   </p>
-                  <p className="text-xs font-bold text-indigo-600 mt-0.5">
+                  <p className="text-xs font-medium text-indigo-700 mt-0.5 tabular-nums">
                     {rider.momo_provider} · {rider.momo_number}
                   </p>
                 </div>
                 <button
                   type="button"
                   onClick={onOpenMomoSettings}
-                  className="px-3 py-1.5 rounded-lg bg-white border border-slate-200 text-xs font-bold text-slate-700 hover:bg-slate-100 shrink-0 cursor-pointer"
+                  className="px-3 py-1.5 rounded-lg bg-white border border-slate-200 text-xs font-semibold text-slate-700 hover:bg-slate-100 shrink-0 cursor-pointer"
                 >
                   Edit
                 </button>
               </div>
 
               <div>
-                <FormLabel required htmlFor="rider-withdraw-amount" hint={`Max: ${balance.toLocaleString()} FRS`}>
+                <FormLabel
+                  required
+                  htmlFor="rider-withdraw-amount"
+                  hint={`Max: ${balance.toLocaleString()} FRS`}
+                >
                   Withdrawal Amount (FRS)
                 </FormLabel>
                 <div className="relative">
-                  <Banknote className="absolute left-4 top-1/2 -translate-y-1/2 text-slate-400" size={18} />
+                  <Banknote
+                    className="absolute left-3.5 top-1/2 -translate-y-1/2 text-slate-400 pointer-events-none"
+                    size={16}
+                  />
                   <input
                     id="rider-withdraw-amount"
                     type="number"
                     step="1"
                     min="1000"
                     max={balance}
-                    className={`w-full bg-white border-2 rounded-xl py-3.5 pl-12 pr-4 font-extrabold text-lg text-slate-900 outline-none transition-colors ${
-                      errors.amount ? 'border-rose-400 bg-rose-50/20' : 'border-slate-200 focus:border-emerald-500'
+                    className={`w-full bg-white border rounded-xl py-2.5 pl-10 pr-4 font-semibold text-base text-slate-900 tabular-nums outline-none min-h-[44px] ${
+                      errors.amount
+                        ? 'border-rose-400 bg-rose-50/30'
+                        : 'border-slate-200 focus:border-indigo-600 focus:ring-2 focus:ring-indigo-600/15'
                     }`}
                     {...register('amount')}
                   />
@@ -603,12 +639,16 @@ function RiderWithdrawalModal({
               <button
                 type="submit"
                 disabled={isSubmitting || submittingLock || balance < 1000}
-                className="w-full py-3.5 rounded-xl font-bold text-xs uppercase tracking-wider bg-emerald-600 hover:bg-emerald-700 text-white shadow-lg flex items-center justify-center gap-2 disabled:opacity-50 cursor-pointer"
+                className="w-full py-2.5 rounded-xl font-semibold text-xs bg-emerald-600 hover:bg-emerald-700 text-white flex items-center justify-center gap-2 min-h-[44px] disabled:opacity-50 cursor-pointer transition-colors"
               >
-                {isSubmitting || submittingLock ? <Loader2 size={16} className="animate-spin" /> : <Banknote size={16} />}
+                {isSubmitting || submittingLock ? (
+                  <Loader2 size={15} className="animate-spin" />
+                ) : (
+                  <Banknote size={15} />
+                )}
                 Submit Withdrawal Request
               </button>
-              <p className="text-center text-[10px] font-semibold text-slate-400">
+              <p className="text-center text-xs text-slate-500">
                 Requested funds are held safely until Admin completes or refunds the transfer.
               </p>
             </form>
@@ -630,7 +670,9 @@ function RiderMoMoModal({ isOpen, onClose, rider, onSuccess }) {
   } = useForm({
     resolver: zodResolver(riderMomoSchema),
     defaultValues: {
-      momo_provider: String(rider?.momo_provider || '').toUpperCase().includes('ORANGE') ? 'ORANGE' : 'MTN',
+      momo_provider: String(rider?.momo_provider || '').toUpperCase().includes('ORANGE')
+        ? 'ORANGE'
+        : 'MTN',
       momo_number: rider?.momo_number || '',
       momo_account_name: rider?.momo_account_name || '',
     },
@@ -640,7 +682,9 @@ function RiderMoMoModal({ isOpen, onClose, rider, onSuccess }) {
   useEffect(() => {
     if (isOpen) {
       reset({
-        momo_provider: String(rider?.momo_provider || '').toUpperCase().includes('ORANGE') ? 'ORANGE' : 'MTN',
+        momo_provider: String(rider?.momo_provider || '').toUpperCase().includes('ORANGE')
+          ? 'ORANGE'
+          : 'MTN',
         momo_number: rider?.momo_number || '',
         momo_account_name: rider?.momo_account_name || '',
       });
@@ -689,35 +733,43 @@ function RiderMoMoModal({ isOpen, onClose, rider, onSuccess }) {
   if (!isOpen) return null;
 
   return (
-    <div className="fixed inset-0 z-[100] flex items-center justify-center p-3 sm:p-4">
+    <div className="fixed inset-0 z-[100] flex items-center justify-center p-4">
       <div
-        className="absolute inset-0 bg-slate-900/60 backdrop-blur-sm animate-in fade-in"
+        className="absolute inset-0 bg-slate-950/50 backdrop-blur-[1px]"
         onClick={() => !isSubmitting && onClose()}
       />
 
-      <div className="bg-white rounded-2xl sm:rounded-3xl w-full max-w-md relative z-10 shadow-2xl border border-slate-100 overflow-hidden max-h-[90vh] flex flex-col">
-        <div className="p-5 sm:p-6 bg-slate-900 text-white flex justify-between items-center shrink-0">
+      <div
+        role="dialog"
+        aria-modal="true"
+        className="bg-white rounded-2xl w-full max-w-md relative z-10 shadow-2xl border border-slate-200 overflow-hidden max-h-[90vh] flex flex-col"
+      >
+        <div className="px-6 py-5 bg-slate-900 text-white flex justify-between items-center shrink-0">
           <div>
-            <h3 className="text-lg font-black uppercase tracking-tight">Payout MoMo Account</h3>
-            <p className="text-[11px] font-semibold text-slate-400 mt-0.5">
+            <h3 className="text-base font-bold leading-tight">Payout MoMo Account</h3>
+            <p className="text-xs text-slate-300 mt-0.5">
               Used for rider withdrawals &amp; fleet payroll
             </p>
           </div>
           <button
             type="button"
+            disabled={isSubmitting}
             onClick={() => !isSubmitting && onClose()}
-            className="w-9 h-9 bg-slate-800 rounded-xl flex items-center justify-center text-slate-400 hover:text-white cursor-pointer"
+            aria-label="Close modal"
+            className="w-8 h-8 bg-white/15 hover:bg-white/25 rounded-lg flex items-center justify-center text-white cursor-pointer disabled:opacity-50"
           >
-            <X size={18} />
+            <X size={16} />
           </button>
         </div>
 
-        <form onSubmit={handleSubmit(onSubmit)} className="p-5 sm:p-6 space-y-4 overflow-y-auto flex-1">
+        <form onSubmit={handleSubmit(onSubmit)} className="p-6 space-y-4 overflow-y-auto flex-1">
           <div>
-            <FormLabel required htmlFor="rider-momo-provider">Provider</FormLabel>
+            <FormLabel required htmlFor="rider-momo-provider">
+              Provider
+            </FormLabel>
             <select
               id="rider-momo-provider"
-              className="w-full bg-slate-50 border border-slate-200 rounded-xl py-3 px-4 text-sm font-semibold text-slate-900 outline-none focus:border-indigo-500"
+              className="w-full bg-white border border-slate-200 rounded-xl py-2.5 px-3.5 text-sm font-medium text-slate-900 outline-none focus:border-indigo-600 focus:ring-2 focus:ring-indigo-600/15 min-h-[42px]"
               {...register('momo_provider')}
             >
               <option value="MTN">MTN MoMo</option>
@@ -727,13 +779,17 @@ function RiderMoMoModal({ isOpen, onClose, rider, onSuccess }) {
           </div>
 
           <div>
-            <FormLabel required htmlFor="rider-momo-number">MoMo Phone Number</FormLabel>
+            <FormLabel required htmlFor="rider-momo-number">
+              MoMo Phone Number
+            </FormLabel>
             <input
               id="rider-momo-number"
               type="tel"
               placeholder="670 123 456"
-              className={`w-full bg-slate-50 border rounded-xl py-3 px-4 text-sm font-semibold text-slate-900 outline-none ${
-                errors.momo_number ? 'border-rose-400 bg-rose-50/20' : 'border-slate-200 focus:border-indigo-500'
+              className={`w-full bg-white border rounded-xl py-2.5 px-3.5 text-sm font-medium text-slate-900 tabular-nums outline-none min-h-[42px] ${
+                errors.momo_number
+                  ? 'border-rose-400 bg-rose-50/30'
+                  : 'border-slate-200 focus:border-indigo-600 focus:ring-2 focus:ring-indigo-600/15'
               }`}
               {...register('momo_number')}
             />
@@ -741,27 +797,45 @@ function RiderMoMoModal({ isOpen, onClose, rider, onSuccess }) {
           </div>
 
           <div>
-            <FormLabel required htmlFor="rider-momo-name">Registered Account Holder Name</FormLabel>
+            <FormLabel required htmlFor="rider-momo-name">
+              Registered Account Holder Name
+            </FormLabel>
             <input
               id="rider-momo-name"
               type="text"
               placeholder="Full name on SIM registration"
-              className={`w-full bg-slate-50 border rounded-xl py-3 px-4 text-sm font-semibold text-slate-900 outline-none ${
-                errors.momo_account_name ? 'border-rose-400 bg-rose-50/20' : 'border-slate-200 focus:border-indigo-500'
+              className={`w-full bg-white border rounded-xl py-2.5 px-3.5 text-sm font-medium text-slate-900 outline-none min-h-[42px] ${
+                errors.momo_account_name
+                  ? 'border-rose-400 bg-rose-50/30'
+                  : 'border-slate-200 focus:border-indigo-600 focus:ring-2 focus:ring-indigo-600/15'
               }`}
               {...register('momo_account_name')}
             />
             <FormError message={errors.momo_account_name?.message} />
           </div>
 
-          <button
-            type="submit"
-            disabled={isSubmitting}
-            className="w-full py-3.5 rounded-xl bg-slate-900 hover:bg-indigo-700 text-white font-bold text-xs uppercase tracking-wider flex items-center justify-center gap-2 cursor-pointer disabled:opacity-50"
-          >
-            {isSubmitting ? <Loader2 size={16} className="animate-spin" /> : <ShieldCheck size={16} />}
-            Save MoMo Details
-          </button>
+          <div className="pt-2 grid grid-cols-2 gap-3">
+            <button
+              type="button"
+              disabled={isSubmitting}
+              onClick={onClose}
+              className="py-2.5 rounded-xl bg-slate-100 hover:bg-slate-200 text-slate-700 font-semibold text-xs min-h-[42px] cursor-pointer disabled:opacity-50"
+            >
+              Cancel
+            </button>
+            <button
+              type="submit"
+              disabled={isSubmitting}
+              className="py-2.5 rounded-xl bg-slate-900 hover:bg-indigo-700 text-white font-semibold text-xs flex items-center justify-center gap-1.5 min-h-[42px] cursor-pointer disabled:opacity-50 transition-colors"
+            >
+              {isSubmitting ? (
+                <Loader2 size={15} className="animate-spin" />
+              ) : (
+                <ShieldCheck size={15} />
+              )}
+              Save Details
+            </button>
+          </div>
         </form>
       </div>
     </div>

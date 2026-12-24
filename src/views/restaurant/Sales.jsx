@@ -1,12 +1,29 @@
-import React, { useState, useEffect, useMemo, useCallback } from 'react';
+import React, { useState, useEffect, useMemo, useCallback, useRef } from 'react';
 import {
-  AreaChart, Area, XAxis, YAxis, CartesianGrid,
-  Tooltip, ResponsiveContainer
+  AreaChart,
+  Area,
+  XAxis,
+  YAxis,
+  CartesianGrid,
+  Tooltip,
+  ResponsiveContainer,
 } from 'recharts';
 import {
-  TrendingUp, DollarSign, Package, Clock, Loader2,
-  ArrowUpRight, Wallet, AlertCircle, X, Banknote, Activity,
-  CheckCircle2, XCircle, RefreshCw, ShieldCheck
+  TrendingUp,
+  DollarSign,
+  Package,
+  Clock,
+  Loader2,
+  ArrowUpRight,
+  Wallet,
+  AlertCircle,
+  X,
+  Banknote,
+  Activity,
+  CheckCircle2,
+  XCircle,
+  RefreshCw,
+  ShieldCheck,
 } from 'lucide-react';
 import { useForm } from 'react-hook-form';
 import { zodResolver } from '@hookform/resolvers/zod';
@@ -17,120 +34,63 @@ import { FormError, FormLabel } from '../../components/FormField';
 import { API_URL, BASE_URL } from '../../config';
 
 const SALES_STAT_COLORS = {
-  emerald: {
-    watermark: 'text-emerald-600',
-    badge: 'bg-emerald-50 text-emerald-600 group-hover:bg-emerald-100',
-  },
-  indigo: {
-    watermark: 'text-indigo-600',
-    badge: 'bg-indigo-50 text-indigo-600 group-hover:bg-indigo-100',
-  },
-  amber: {
-    watermark: 'text-amber-600',
-    badge: 'bg-amber-50 text-amber-600 group-hover:bg-amber-100',
-  },
-  rose: {
-    watermark: 'text-rose-600',
-    badge: 'bg-rose-50 text-rose-600 group-hover:bg-rose-100',
-  },
-  blue: {
-    watermark: 'text-blue-600',
-    badge: 'bg-blue-50 text-blue-600 group-hover:bg-blue-100',
-  },
-  slate: {
-    watermark: 'text-slate-600',
-    badge: 'bg-slate-50 text-slate-600 group-hover:bg-slate-100',
-  },
+  emerald: 'bg-emerald-50 text-emerald-700 border-emerald-200',
+  indigo: 'bg-indigo-50 text-indigo-700 border-indigo-200',
+  blue: 'bg-blue-50 text-blue-700 border-blue-200',
+  slate: 'bg-slate-100 text-slate-700 border-slate-200',
 };
 
-// --- COMPONENTS ---
-const StatCard = ({ label, value, sub, icon: Icon, color = 'slate', trend }) => {
-  const styles = SALES_STAT_COLORS[color] || SALES_STAT_COLORS.slate;
+function StatCard({ label, value, sub, icon: Icon, color = 'slate' }) {
+  const badgeClass = SALES_STAT_COLORS[color] || SALES_STAT_COLORS.slate;
   return (
-  <div className="bg-white p-6 rounded-[32px] border border-slate-100 shadow-sm transition-all duration-300 hover:shadow-xl hover:-translate-y-1 group relative overflow-hidden flex flex-col justify-between h-full">
-    <div className={`absolute top-0 right-0 p-8 opacity-[0.03] -rotate-12 transform scale-150 ${styles.watermark} group-hover:scale-[1.8] group-hover:opacity-10 transition-all duration-700 pointer-events-none`}>
-      <Icon size={100} />
-    </div>
-
-    <div className="relative z-10 flex justify-between items-start mb-4">
-      <div className={`p-3.5 rounded-2xl ${styles.badge} transition-colors shadow-sm`}>
-        <Icon size={24} strokeWidth={2.5} />
-      </div>
-      {trend && (
-        <span className="bg-emerald-50 text-emerald-600 text-[10px] font-black px-2 py-1 rounded-lg flex items-center gap-1 shadow-sm">
-          <TrendingUp size={12} /> {trend}%
-        </span>
-      )}
-    </div>
-
-    <div className="relative z-10">
-      <p className="text-[10px] font-black text-slate-400 uppercase tracking-widest mb-1 group-hover:text-slate-500 transition-colors">{label}</p>
-      <h3 className="text-2xl lg:text-3xl font-black text-slate-900 tracking-tighter">{value}</h3>
-      {sub && (
-        <div className="flex items-center gap-2 mt-2">
-          <p className="text-[11px] font-bold text-slate-400">{sub}</p>
+    <div className="bg-white p-5 rounded-2xl border border-slate-200 flex flex-col justify-between gap-4">
+      <div className="flex items-start justify-between gap-3">
+        <p className="text-xs font-medium text-slate-500">{label}</p>
+        <div className={`w-9 h-9 rounded-xl border flex items-center justify-center shrink-0 ${badgeClass}`}>
+          <Icon size={17} />
         </div>
-      )}
+      </div>
+      <div>
+        <h3 className="text-2xl font-bold text-slate-900 tracking-tight tabular-nums">{value}</h3>
+        {sub && <p className="text-xs text-slate-500 mt-1 tabular-nums">{sub}</p>}
+      </div>
     </div>
-  </div>
   );
-};
+}
 
-const CustomTooltip = ({ active, payload, label }) => {
+function CustomTooltip({ active, payload, label }) {
   if (active && payload && payload.length) {
     return (
-      <div className="bg-slate-900/95 backdrop-blur-md text-white p-5 rounded-2xl shadow-2xl border border-slate-700/50">
-        <p className="text-[10px] font-black uppercase tracking-widest text-slate-400 mb-2 flex items-center gap-2">
-          <Clock size={12} /> {label}
+      <div className="bg-slate-900 text-white px-4 py-3 rounded-xl shadow-lg border border-slate-800">
+        <p className="text-[11px] font-medium text-slate-400 mb-1 flex items-center gap-1.5">
+          <Clock size={11} /> {label}
         </p>
-        <p className="text-2xl font-black text-white tracking-tight">
-          {payload[0].value.toLocaleString()} <span className="text-xs text-slate-400 font-bold uppercase tracking-widest ml-1">XAF</span>
+        <p className="text-base font-bold text-white tabular-nums">
+          {Math.round(Number(payload[0].value) || 0).toLocaleString()}{' '}
+          <span className="text-xs font-medium text-slate-400">XAF</span>
         </p>
-        <div className="w-full h-px bg-slate-800 my-3" />
-        <p className="text-[10px] font-bold text-emerald-400 flex items-center gap-1.5 uppercase tracking-wide">
-          <Wallet size={12} /> Net Food Sales
-        </p>
+        <p className="text-[11px] font-medium text-emerald-400 mt-1">Net Food Sales</p>
       </div>
     );
   }
   return null;
-};
+}
 
-function getVendorPayoutStatusBadge(status) {
+function getVendorPayoutStatusMeta(status) {
   const s = String(status || 'PENDING').toUpperCase();
   if (s === 'COMPLETED' || s === 'PAID' || s === 'APPROVED') {
-    return {
-      className: 'bg-emerald-50 text-emerald-700',
-      label: 'Paid',
-      kind: 'PAID',
-    };
+    return { textClass: 'text-emerald-700', label: 'Paid', kind: 'PAID' };
   }
   if (s === 'CANCELLED' || s === 'REJECTED') {
-    return {
-      className: 'bg-rose-50 text-rose-700',
-      label: 'Rejected & Refunded',
-      kind: 'REJECTED',
-    };
+    return { textClass: 'text-rose-700', label: 'Refunded', kind: 'REJECTED' };
   }
   if (s === 'FAILED') {
-    return {
-      className: 'bg-rose-50 text-rose-700',
-      label: 'Transfer Failed',
-      kind: 'FAILED',
-    };
+    return { textClass: 'text-rose-700', label: 'Failed', kind: 'FAILED' };
   }
   if (s === 'PROCESSING') {
-    return {
-      className: 'bg-blue-50 text-blue-700',
-      label: 'Processing',
-      kind: 'PROCESSING',
-    };
+    return { textClass: 'text-blue-700', label: 'Processing', kind: 'PROCESSING' };
   }
-  return {
-    className: 'bg-amber-50 text-amber-700',
-    label: 'Pending Admin Approval',
-    kind: 'PENDING',
-  };
+  return { textClass: 'text-amber-700', label: 'Pending Approval', kind: 'PENDING' };
 }
 
 export default function Sales({ user, onNavigateSettings }) {
@@ -143,57 +103,59 @@ export default function Sales({ user, onNavigateSettings }) {
   const [period, setPeriod] = useState('7 Days');
   const [isWithdrawModalOpen, setIsWithdrawModalOpen] = useState(false);
 
-  const fetchData = useCallback(async (manual = false) => {
-    if (manual) setRefreshing(true);
-    try {
-      const token = localStorage.getItem('token');
-      if (!token) {
+  const fetchData = useCallback(
+    async (manual = false) => {
+      if (manual) setRefreshing(true);
+      try {
+        const token = localStorage.getItem('token');
+        if (!token) {
+          setLoading(false);
+          setRefreshing(false);
+          return;
+        }
+
+        const headers = { Authorization: `Bearer ${token}` };
+        const [statsRes, profileRes, requestsRes] = await Promise.all([
+          fetch(`${API_URL}/restaurant/stats`, { headers }),
+          fetch(`${API_URL}/restaurant/profile`, { headers }),
+          fetch(`${API_URL}/restaurant/payout-requests`, { headers }).catch(() => null),
+        ]);
+
+        let statsJson = null;
+        if (statsRes.ok) {
+          statsJson = await statsRes.json();
+          setData(statsJson);
+        }
+
+        if (profileRes.ok) {
+          const profileJson = await profileRes.json();
+          setProfile(profileJson);
+        }
+
+        if (requestsRes && requestsRes.ok) {
+          const reqPayload = await requestsRes.json();
+          const list = Array.isArray(reqPayload) ? reqPayload : reqPayload?.requests || [];
+          setPayoutRequests(list);
+        } else if (Array.isArray(statsJson?.payout_requests)) {
+          setPayoutRequests(statsJson.payout_requests);
+        }
+      } catch (error) {
+        console.error('Fetch error:', error);
+        if (manual) {
+          toast.error('Could not sync latest financial ledger.', 'Sync Error');
+        }
+      } finally {
         setLoading(false);
         setRefreshing(false);
-        return;
       }
-
-      const headers = { Authorization: `Bearer ${token}` };
-      const [statsRes, profileRes, requestsRes] = await Promise.all([
-        fetch(`${API_URL}/restaurant/stats`, { headers }),
-        fetch(`${API_URL}/restaurant/profile`, { headers }),
-        fetch(`${API_URL}/restaurant/payout-requests`, { headers }).catch(() => null),
-      ]);
-
-      let statsJson = null;
-      if (statsRes.ok) {
-        statsJson = await statsRes.json();
-        setData(statsJson);
-      }
-
-      if (profileRes.ok) {
-        const profileJson = await profileRes.json();
-        setProfile(profileJson);
-      }
-
-      if (requestsRes && requestsRes.ok) {
-        const reqPayload = await requestsRes.json();
-        const list = Array.isArray(reqPayload) ? reqPayload : reqPayload?.requests || [];
-        setPayoutRequests(list);
-      } else if (Array.isArray(statsJson?.payout_requests)) {
-        setPayoutRequests(statsJson.payout_requests);
-      }
-    } catch (error) {
-      console.error('Fetch error:', error);
-      if (manual) {
-        toast.error('Could not sync latest financial ledger.', 'Sync Error');
-      }
-    } finally {
-      setLoading(false);
-      setRefreshing(false);
-    }
-  }, [toast]);
+    },
+    [toast]
+  );
 
   useEffect(() => {
     fetchData(false);
   }, [fetchData]);
 
-  // Real-time refresh when Admin approves or rejects a vendor payout
   useEffect(() => {
     const token = localStorage.getItem('token');
     if (!token) return undefined;
@@ -234,7 +196,6 @@ export default function Sales({ user, onNavigateSettings }) {
     };
   }, [fetchData, profile?.id, user?.id, user?.profile_id]);
 
-  // SMART CHART PREPARATION
   const chartData = useMemo(() => {
     if (!data?.orders) return [];
 
@@ -244,14 +205,17 @@ export default function Sales({ user, onNavigateSettings }) {
 
     const getBucketKey = (date) => {
       if (period === '7 Days' || period === '1 Month') {
-        return `${date.getFullYear()}-${String(date.getMonth() + 1).padStart(2, '0')}-${String(date.getDate()).padStart(2, '0')}`;
+        return `${date.getFullYear()}-${String(date.getMonth() + 1).padStart(2, '0')}-${String(
+          date.getDate()
+        ).padStart(2, '0')}`;
       }
       return `${date.getFullYear()}-${String(date.getMonth() + 1).padStart(2, '0')}`;
     };
 
     const getDisplayLabel = (date) => {
       if (period === '7 Days') return date.toLocaleDateString('en-US', { weekday: 'short' });
-      if (period === '1 Month') return date.toLocaleDateString('en-US', { month: 'short', day: 'numeric' });
+      if (period === '1 Month')
+        return date.toLocaleDateString('en-US', { month: 'short', day: 'numeric' });
       return date.toLocaleDateString('en-US', { month: 'short', year: 'numeric' });
     };
 
@@ -282,7 +246,8 @@ export default function Sales({ user, onNavigateSettings }) {
         const amount = Number(order.restaurant_profit) || 0;
 
         const diffDays = Math.round((todayStart - orderDayStart) / (1000 * 60 * 60 * 24));
-        const diffMonths = (now.getFullYear() - date.getFullYear()) * 12 + now.getMonth() - date.getMonth();
+        const diffMonths =
+          (now.getFullYear() - date.getFullYear()) * 12 + now.getMonth() - date.getMonth();
 
         let include = false;
         if (period === '7 Days' && diffDays >= 0 && diffDays < 7) include = true;
@@ -295,7 +260,6 @@ export default function Sales({ user, onNavigateSettings }) {
           if (period === 'All Time' && !map.has(key)) {
             map.set(key, { name: getDisplayLabel(date), value: 0, sortTime: date.getTime() });
           }
-
           if (map.has(key)) {
             const entry = map.get(key);
             entry.value += amount;
@@ -316,59 +280,89 @@ export default function Sales({ user, onNavigateSettings }) {
   const pendingPayoutTotal = useMemo(
     () =>
       payoutRequests
-        .filter((r) => r.status === 'PENDING')
+        .filter((r) => ['PENDING', 'PROCESSING'].includes(String(r.status || '').toUpperCase()))
         .reduce((sum, r) => sum + (Number(r.amount) || 0), 0),
     [payoutRequests]
   );
 
+  const periodTotal = useMemo(
+    () => Math.round(chartData.reduce((acc, item) => acc + (Number(item.value) || 0), 0)),
+    [chartData]
+  );
+
   if (loading) {
     return (
-      <div className="flex h-[80vh] items-center justify-center flex-col animate-in fade-in zoom-in duration-500">
-        <div className="relative">
-          <div className="absolute inset-0 bg-emerald-500 blur-xl opacity-20 rounded-full" />
-          <Loader2 className="animate-spin text-emerald-600 relative z-10 mb-6" size={48} strokeWidth={3} />
+      <div className="max-w-7xl mx-auto pb-20 font-sans space-y-6">
+        <div className="border-b border-slate-200 pb-5 animate-pulse flex justify-between items-end">
+          <div className="space-y-2">
+            <div className="h-7 w-48 bg-slate-200 rounded-lg" />
+            <div className="h-4 w-64 bg-slate-100 rounded" />
+          </div>
+          <div className="h-10 w-32 bg-slate-200 rounded-xl" />
         </div>
-        <p className="text-xs font-black text-slate-400 uppercase tracking-[0.2em]">Syncing Financials...</p>
+        <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-4">
+          {Array.from({ length: 4 }).map((_, i) => (
+            <div key={i} className="h-28 bg-white border border-slate-200 rounded-2xl animate-pulse" />
+          ))}
+        </div>
+        <div className="h-80 bg-white border border-slate-200 rounded-2xl animate-pulse" />
       </div>
     );
   }
 
   return (
-    <div className="space-y-8 animate-in fade-in duration-700 pb-24 max-w-7xl mx-auto font-sans relative">
-      {/* HEADER & CONTROLS */}
-      <div className="flex flex-col sm:flex-row sm:items-end justify-between gap-4 border-b-2 border-slate-900 pb-6">
+    <div className="max-w-7xl mx-auto space-y-6 pb-20 font-sans">
+      {/* Header */}
+      <div className="flex flex-col xl:flex-row xl:items-end justify-between gap-4 border-b border-slate-200 pb-5">
         <div>
-          <h1 className="text-2xl sm:text-4xl font-black text-slate-900 uppercase tracking-tighter leading-none">
-            Financial Command
+          <h1 className="text-2xl font-bold text-slate-900 tracking-tight normal-case">
+            Earnings &amp; Payouts
           </h1>
-          <p className="text-[10px] text-slate-400 font-bold uppercase tracking-widest mt-2 sm:mt-3">
-            Restaurant Net Earnings &amp; Payouts
+          <p className="text-sm text-slate-500 mt-1 tabular-nums">
+            <span>Net food revenue</span>
+            {pendingPayoutTotal > 0 && (
+              <>
+                <span aria-hidden="true"> · </span>
+                <span className="text-amber-700 font-medium">
+                  {Math.round(pendingPayoutTotal).toLocaleString()} XAF in active payout
+                </span>
+              </>
+            )}
           </p>
         </div>
 
-        <div className="flex flex-col sm:flex-row items-stretch sm:items-center gap-3 sm:gap-4 w-full sm:w-auto">
-          <div className="hidden lg:flex bg-slate-100 p-1.5 rounded-2xl border border-slate-200">
-            {['7 Days', '1 Month', '6 Months', 'All Time'].map((p) => (
-              <button
-                key={p}
-                type="button"
-                onClick={() => setPeriod(p)}
-                className={`px-4 py-2.5 rounded-xl text-[10px] font-black uppercase transition-all duration-300 cursor-pointer ${
-                  period === p
-                    ? 'bg-white text-emerald-700 shadow-sm scale-100'
-                    : 'text-slate-400 hover:text-slate-600 scale-95 hover:scale-100'
-                }`}
-              >
-                {p}
-              </button>
-            ))}
+        <div className="flex flex-wrap items-center gap-2.5">
+          <div
+            role="tablist"
+            aria-label="Chart time period"
+            className="flex items-center p-1 bg-slate-100 rounded-xl border border-slate-200/70 overflow-x-auto"
+          >
+            {['7 Days', '1 Month', '6 Months', 'All Time'].map((p) => {
+              const isActive = period === p;
+              return (
+                <button
+                  key={p}
+                  type="button"
+                  role="tab"
+                  aria-selected={isActive}
+                  onClick={() => setPeriod(p)}
+                  className={`px-3 py-1.5 rounded-lg text-xs font-semibold transition-colors whitespace-nowrap shrink-0 min-h-[36px] cursor-pointer ${
+                    isActive
+                      ? 'bg-white text-slate-900 shadow-xs'
+                      : 'text-slate-600 hover:text-slate-900'
+                  }`}
+                >
+                  {p}
+                </button>
+              );
+            })}
           </div>
 
           <button
             type="button"
             onClick={() => fetchData(true)}
             disabled={refreshing}
-            className="flex items-center justify-center gap-2 px-4 py-3 bg-white border border-slate-200 text-slate-700 rounded-xl sm:rounded-2xl text-[10px] font-black uppercase tracking-widest hover:bg-slate-50 transition-colors min-h-[44px] cursor-pointer"
+            className="flex items-center justify-center gap-1.5 px-3.5 py-2.5 bg-white border border-slate-200 text-slate-700 rounded-xl text-xs font-semibold hover:bg-slate-50 transition-colors min-h-[42px] whitespace-nowrap cursor-pointer disabled:opacity-50"
           >
             <RefreshCw size={14} className={refreshing ? 'animate-spin' : ''} />
             Sync
@@ -377,39 +371,21 @@ export default function Sales({ user, onNavigateSettings }) {
           <button
             type="button"
             onClick={() => setIsWithdrawModalOpen(true)}
-            className="flex items-center justify-center gap-2 px-6 sm:px-8 py-3 bg-slate-900 text-white rounded-xl sm:rounded-2xl text-[10px] font-black uppercase tracking-widest hover:bg-emerald-600 transition-colors shadow-lg hover:shadow-emerald-500/20 min-h-[44px] w-full sm:w-auto cursor-pointer"
+            className="flex items-center justify-center gap-1.5 px-4 py-2.5 bg-slate-900 hover:bg-emerald-600 text-white rounded-xl text-xs font-semibold transition-colors min-h-[42px] whitespace-nowrap cursor-pointer"
           >
-            <Banknote size={16} /> Cash Out
+            <Banknote size={15} /> Cash Out
           </button>
         </div>
       </div>
 
-      {/* Mobile Time Filters */}
-      <div className="flex lg:hidden overflow-x-auto bg-slate-100 p-1 sm:p-1.5 rounded-xl sm:rounded-2xl border border-slate-200 w-full">
-        {['7 Days', '1 Month', '6 Months', 'All Time'].map((p) => (
-          <button
-            key={p}
-            type="button"
-            onClick={() => setPeriod(p)}
-            className={`flex-1 whitespace-nowrap px-3 sm:px-4 py-2 sm:py-2.5 rounded-lg sm:rounded-xl text-[10px] font-black uppercase transition-all duration-300 min-h-[38px] ${
-              period === p
-                ? 'bg-white text-emerald-700 shadow-sm scale-100'
-                : 'text-slate-400 hover:text-slate-600'
-            }`}
-          >
-            {p}
-          </button>
-        ))}
-      </div>
-
-      {/* KPI CARDS */}
-      <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-4 sm:gap-6">
+      {/* KPI Cards */}
+      <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-4">
         <StatCard
           label="Available Balance"
           value={`${availableBalance.toLocaleString()} XAF`}
           sub={
             pendingPayoutTotal > 0
-              ? `${pendingPayoutTotal.toLocaleString()} XAF held in pending payouts`
+              ? `${Math.round(pendingPayoutTotal).toLocaleString()} XAF reserved`
               : 'Ready for withdrawal'
           }
           icon={Wallet}
@@ -418,7 +394,7 @@ export default function Sales({ user, onNavigateSettings }) {
         <StatCard
           label="Lifetime Earnings"
           value={`${Math.round(Number(data?.lifetime_earnings) || 0).toLocaleString()} XAF`}
-          sub="All net food earnings"
+          sub="Total net food sales"
           icon={Banknote}
           color="indigo"
         />
@@ -438,25 +414,25 @@ export default function Sales({ user, onNavigateSettings }) {
         />
       </div>
 
-      <div className="grid grid-cols-12 gap-6 sm:gap-8">
-        {/* MAIN CHART */}
-        <div className="col-span-12 lg:col-span-8 bg-white p-4 sm:p-8 rounded-2xl sm:rounded-[40px] border border-slate-100 shadow-xl relative overflow-hidden flex flex-col">
-          <div className="flex flex-col sm:flex-row justify-between items-start sm:items-center gap-3 mb-6 sm:mb-10">
+      <div className="grid grid-cols-1 lg:grid-cols-12 gap-6">
+        {/* Net Profit Trend Chart */}
+        <div className="lg:col-span-8 bg-white p-6 rounded-2xl border border-slate-200 flex flex-col">
+          <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-2 mb-6">
             <div>
-              <h3 className="text-slate-900 font-black text-xl sm:text-2xl uppercase tracking-tighter">Net Profit Trend</h3>
-              <p className="text-[10px] text-slate-400 font-bold uppercase tracking-widest mt-1">Food Sales · {period} View</p>
+              <h2 className="text-base font-bold text-slate-900">Net Profit Trend</h2>
+              <p className="text-xs text-slate-500 mt-0.5">Food sales · {period}</p>
             </div>
-            <div className="px-4 sm:px-5 py-2 sm:py-2.5 bg-emerald-50 border border-emerald-100 text-emerald-700 rounded-2xl text-xs font-black uppercase tracking-wider shadow-sm flex items-center gap-2">
-              <TrendingUp size={14} /> + {Math.round(chartData.reduce((a, b) => a + b.value, 0)).toLocaleString()} XAF
-            </div>
+            <span className="inline-flex items-center gap-1.5 text-sm font-bold text-emerald-700 tabular-nums whitespace-nowrap">
+              <TrendingUp size={15} /> +{periodTotal.toLocaleString()} XAF
+            </span>
           </div>
 
-          <div className="flex-1 w-full min-h-[260px] sm:min-h-[350px]">
+          <div className="flex-1 w-full min-h-[260px] sm:min-h-[320px]">
             <ResponsiveContainer width="100%" height="100%">
-              <AreaChart data={chartData} margin={{ top: 10, right: 10, left: -20, bottom: 0 }}>
+              <AreaChart data={chartData} margin={{ top: 10, right: 10, left: -16, bottom: 0 }}>
                 <defs>
                   <linearGradient id="colorProfit" x1="0" y1="0" x2="0" y2="1">
-                    <stop offset="5%" stopColor="#10B981" stopOpacity={0.4} />
+                    <stop offset="5%" stopColor="#10B981" stopOpacity={0.28} />
                     <stop offset="95%" stopColor="#10B981" stopOpacity={0} />
                   </linearGradient>
                 </defs>
@@ -465,152 +441,224 @@ export default function Sales({ user, onNavigateSettings }) {
                   dataKey="name"
                   axisLine={false}
                   tickLine={false}
-                  tick={{ fontSize: 10, fontWeight: 800, fill: '#94a3b8' }}
-                  dy={15}
+                  tick={{ fontSize: 11, fontWeight: 600, fill: '#64748B' }}
+                  dy={10}
                 />
                 <YAxis
                   axisLine={false}
                   tickLine={false}
-                  tick={{ fontSize: 10, fontWeight: 800, fill: '#94a3b8' }}
+                  tick={{ fontSize: 11, fontWeight: 600, fill: '#64748B' }}
                   tickFormatter={(v) => `${v > 0 ? v / 1000 + 'k' : '0'}`}
-                  dx={-10}
                 />
-                <Tooltip content={<CustomTooltip />} cursor={{ stroke: '#10B981', strokeWidth: 2, strokeDasharray: '4 4' }} />
+                <Tooltip
+                  content={<CustomTooltip />}
+                  cursor={{ stroke: '#10B981', strokeWidth: 1.5, strokeDasharray: '4 4' }}
+                />
                 <Area
                   type="monotone"
                   dataKey="value"
                   stroke="#10B981"
-                  strokeWidth={5}
+                  strokeWidth={3}
                   fillOpacity={1}
                   fill="url(#colorProfit)"
-                  activeDot={{ r: 8, strokeWidth: 3, stroke: '#ffffff', fill: '#10B981' }}
+                  activeDot={{ r: 6, strokeWidth: 2, stroke: '#ffffff', fill: '#10B981' }}
                 />
               </AreaChart>
             </ResponsiveContainer>
           </div>
         </div>
 
-        {/* RECENT SETTLED ORDERS */}
-        <div className="col-span-12 lg:col-span-4 bg-white p-4 sm:p-8 rounded-2xl sm:rounded-[40px] border border-slate-100 shadow-xl flex flex-col">
-          <div className="flex justify-between items-center mb-6 sm:mb-8">
+        {/* Settled Ledger */}
+        <div className="lg:col-span-4 bg-white rounded-2xl border border-slate-200 flex flex-col overflow-hidden">
+          <div className="px-6 py-4 border-b border-slate-200 flex items-center justify-between bg-slate-50/70">
             <div>
-              <h3 className="text-lg sm:text-xl font-black text-slate-900 uppercase tracking-tighter">Settled Ledger</h3>
-              <p className="text-[10px] font-bold text-slate-400 uppercase tracking-widest mt-1">Recent Delivered Orders</p>
+              <h2 className="text-sm font-bold text-slate-900">Settled Ledger</h2>
+              <p className="text-xs text-slate-500 mt-0.5">Recent delivered orders</p>
             </div>
-            <div className="w-9 h-9 sm:w-10 sm:h-10 bg-slate-50 text-slate-600 rounded-xl sm:rounded-2xl flex items-center justify-center shadow-sm border border-slate-200">
-              <ArrowUpRight size={18} />
-            </div>
+            <ArrowUpRight size={16} className="text-slate-400" />
           </div>
 
-          <div className="flex-1 overflow-y-auto space-y-3 pr-1 sm:pr-2 custom-scrollbar max-h-[400px]">
-            {data?.orders?.filter((o) => o.status === 'DELIVERED').slice(0, 10).map((order) => (
-              <div key={order.id} className="flex justify-between items-center p-3 sm:p-4 hover:bg-slate-50 rounded-xl sm:rounded-2xl transition-colors cursor-default group border border-transparent hover:border-slate-100 gap-2">
-                <div className="flex items-center gap-3 sm:gap-4 min-w-0">
-                  <div className="w-10 h-10 sm:w-12 sm:h-12 rounded-xl sm:rounded-2xl bg-emerald-100 border border-emerald-200 flex items-center justify-center text-emerald-600 shadow-sm shrink-0">
-                    <DollarSign size={18} strokeWidth={3} />
+          <div className="flex-1 overflow-y-auto divide-y divide-slate-100 max-h-[380px]">
+            {data?.orders
+              ?.filter((o) => o.status === 'DELIVERED')
+              .slice(0, 10)
+              .map((order) => (
+                <div key={order.id} className="px-5 py-3.5 flex justify-between items-center gap-3">
+                  <div className="flex items-center gap-3 min-w-0">
+                    <div className="w-8 h-8 rounded-lg bg-emerald-50 border border-emerald-200 flex items-center justify-center text-emerald-700 shrink-0">
+                      <DollarSign size={15} />
+                    </div>
+                    <div className="min-w-0">
+                      <p className="text-sm font-semibold text-slate-900 truncate tabular-nums">
+                        #{order.ticket_number}
+                      </p>
+                      <p className="text-[11px] text-slate-500 tabular-nums">
+                        {new Date(order.created_at).toLocaleString([], {
+                          month: 'short',
+                          day: 'numeric',
+                          hour: '2-digit',
+                          minute: '2-digit',
+                        })}
+                      </p>
+                    </div>
                   </div>
-                  <div className="min-w-0">
-                    <p className="text-xs sm:text-sm font-black text-slate-900 group-hover:text-emerald-700 transition-colors truncate">#{order.ticket_number}</p>
-                    <p className="text-[9px] sm:text-[10px] text-slate-400 font-bold uppercase mt-0.5 flex items-center gap-1 truncate">
-                      <Clock size={10} className="shrink-0" /> {new Date(order.created_at).toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' })}
+                  <div className="text-right shrink-0 tabular-nums">
+                    <p className="text-sm font-bold text-emerald-700">
+                      +{Math.round(Number(order.restaurant_profit || 0)).toLocaleString()} XAF
                     </p>
+                    <p className="text-[11px] text-slate-400">Settled</p>
                   </div>
                 </div>
-                <div className="text-right shrink-0">
-                  <p className="text-xs sm:text-sm font-black text-emerald-600">+{Math.round(Number(order.restaurant_profit || 0)).toLocaleString()} XAF</p>
-                  <div className="flex items-center justify-end gap-1.5 mt-1">
-                    <div className="w-1.5 h-1.5 rounded-full bg-emerald-500" />
-                    <p className="text-[8px] sm:text-[9px] text-slate-400 font-black uppercase tracking-wider">Settled</p>
-                  </div>
-                </div>
-              </div>
-            ))}
+              ))}
 
             {(!data?.orders || data.orders.filter((o) => o.status === 'DELIVERED').length === 0) && (
-              <div className="text-center py-12 sm:py-16 border-2 border-dashed border-slate-100 rounded-2xl sm:rounded-[32px] bg-slate-50/50">
-                <Wallet size={36} className="mx-auto text-slate-300 mb-2 sm:mb-3" />
-                <p className="text-slate-400 text-xs font-black uppercase tracking-widest">No settled orders yet</p>
-                <p className="text-slate-400 text-[10px] font-bold mt-1">Completed orders will appear here.</p>
+              <div className="text-center py-14 px-4">
+                <Wallet size={30} className="mx-auto text-slate-300 mb-2" />
+                <p className="text-xs font-semibold text-slate-600">No settled orders yet</p>
+                <p className="text-xs text-slate-400 mt-0.5">
+                  Completed deliveries will appear here.
+                </p>
               </div>
             )}
           </div>
         </div>
 
-        {/* WITHDRAWAL REQUESTS HISTORY */}
-        <div className="col-span-12 bg-white p-4 sm:p-8 rounded-2xl sm:rounded-[40px] border border-slate-100 shadow-xl">
-          <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3 mb-6">
+        {/* Withdrawal Requests History */}
+        <div className="lg:col-span-12 bg-white rounded-2xl border border-slate-200 overflow-hidden">
+          <div className="px-6 py-4 border-b border-slate-200 flex flex-col sm:flex-row sm:items-center justify-between gap-2 bg-slate-50/70">
             <div>
-              <h3 className="text-lg sm:text-xl font-black text-slate-900 uppercase tracking-tighter">Withdrawal History</h3>
-              <p className="text-[10px] font-bold text-slate-400 uppercase tracking-widest mt-1">
-                Track Mobile Money Cash-Out Requests &amp; Refunds
+              <h2 className="text-sm font-bold text-slate-900">Withdrawal History</h2>
+              <p className="text-xs text-slate-500 mt-0.5">
+                Track Mobile Money cash-out requests and refunds
               </p>
             </div>
             {profile?.momo_number && (
-              <div className="px-4 py-2 bg-slate-50 border border-slate-200 rounded-xl text-xs font-bold text-slate-700 flex items-center gap-2">
+              <span className="inline-flex items-center gap-1.5 text-xs font-medium text-slate-700 tabular-nums">
                 <ShieldCheck size={14} className="text-emerald-600" />
-                <span>{profile.momo_provider} · {profile.momo_number}</span>
-              </div>
+                {profile.momo_provider} · {profile.momo_number}
+              </span>
             )}
           </div>
 
           {payoutRequests.length > 0 ? (
-            <div className="overflow-x-auto">
-              <table className="w-full text-left border-collapse min-w-[540px]">
-                <thead>
-                  <tr className="border-b border-slate-100 bg-slate-50/70">
-                    <th className="py-3 px-4">Request Date</th>
-                    <th className="py-3 px-4">Amount</th>
-                    <th className="py-3 px-4">Destination</th>
-                    <th className="py-3 px-4">Status</th>
-                    <th className="py-3 px-4 text-right">Processed</th>
-                  </tr>
-                </thead>
-                <tbody>
-                  {payoutRequests.map((req) => {
-                    const badge = getVendorPayoutStatusBadge(req.status);
-                    return (
-                    <tr key={req.id} className="border-b border-slate-50 text-xs">
-                      <td className="py-3.5 px-4 font-bold text-slate-700">
-                        {new Date(req.created_at).toLocaleString()}
-                      </td>
-                      <td className="py-3.5 px-4 font-black text-slate-900 tabular-nums">
-                        {Math.round(Number(req.amount) || 0).toLocaleString()} XAF
-                      </td>
-                      <td className="py-3.5 px-4 font-medium text-slate-600">
-                        {(req.momo_provider || profile?.momo_provider || 'MoMo')} · {req.momo_number || profile?.momo_number || 'Configured'}
-                      </td>
-                      <td className="py-3.5 px-4">
-                        <span className={`inline-flex items-center gap-1 px-2.5 py-1 rounded-lg ${badge.className} text-[10px] font-black uppercase`}>
-                          {badge.kind === 'PAID' ? (
-                            <CheckCircle2 size={12} />
-                          ) : badge.kind === 'REJECTED' || badge.kind === 'FAILED' ? (
-                            <XCircle size={12} />
-                          ) : badge.kind === 'PROCESSING' ? (
-                            <Loader2 size={12} className="animate-spin" />
-                          ) : (
-                            <Clock size={12} />
-                          )}
-                          {badge.label}
-                        </span>
-                      </td>
-                      <td className="py-3.5 px-4 text-right text-slate-400 font-medium">
-                        {req.processed_at ? new Date(req.processed_at).toLocaleDateString() : '—'}
-                      </td>
+            <>
+              {/* Desktop Table */}
+              <div className="hidden md:block overflow-x-auto">
+                <table className="w-full text-left border-collapse">
+                  <thead className="bg-slate-50 border-b border-slate-200">
+                    <tr>
+                      <th className="px-6 py-3.5 font-semibold text-[11px] uppercase tracking-wider text-slate-500">
+                        Requested
+                      </th>
+                      <th className="px-4 py-3.5 font-semibold text-[11px] uppercase tracking-wider text-slate-500">
+                        MoMo Destination
+                      </th>
+                      <th className="px-4 py-3.5 text-right font-semibold text-[11px] uppercase tracking-wider text-slate-500">
+                        Amount
+                      </th>
+                      <th className="px-4 py-3.5 font-semibold text-[11px] uppercase tracking-wider text-slate-500">
+                        Status
+                      </th>
+                      <th className="px-6 py-3.5 text-right font-semibold text-[11px] uppercase tracking-wider text-slate-500">
+                        Processed
+                      </th>
                     </tr>
-                    );
-                  })}
-                </tbody>
-              </table>
-            </div>
+                  </thead>
+                  <tbody className="divide-y divide-slate-100 text-sm">
+                    {payoutRequests.map((req) => {
+                      const statusMeta = getVendorPayoutStatusMeta(req.status);
+                      const provider = req.momo_provider || profile?.momo_provider || 'MoMo';
+                      const number = req.momo_number || profile?.momo_number || 'Configured';
+                      const accountName = req.momo_account_name || profile?.momo_account_name;
+
+                      return (
+                        <tr key={req.id} className="hover:bg-slate-50/90 transition-colors">
+                          <td className="px-6 py-3.5 font-medium text-slate-700 tabular-nums whitespace-nowrap">
+                            {new Date(req.created_at).toLocaleString()}
+                          </td>
+                          <td className="px-4 py-3.5 whitespace-nowrap">
+                            <p className="font-medium text-slate-900 tabular-nums">
+                              {provider} · {number}
+                            </p>
+                            {accountName && (
+                              <p className="text-xs text-slate-500 truncate max-w-[200px]">
+                                {accountName}
+                              </p>
+                            )}
+                          </td>
+                          <td className="px-4 py-3.5 text-right font-bold text-slate-900 tabular-nums whitespace-nowrap">
+                            {Math.round(Number(req.amount) || 0).toLocaleString()}{' '}
+                            <span className="text-xs font-medium text-slate-500">XAF</span>
+                          </td>
+                          <td className="px-4 py-3.5 whitespace-nowrap">
+                            <span
+                              className={`inline-flex items-center gap-1.5 text-xs font-semibold ${statusMeta.textClass}`}
+                            >
+                              {statusMeta.kind === 'PAID' ? (
+                                <CheckCircle2 size={13} />
+                              ) : statusMeta.kind === 'REJECTED' || statusMeta.kind === 'FAILED' ? (
+                                <XCircle size={13} />
+                              ) : statusMeta.kind === 'PROCESSING' ? (
+                                <Loader2 size={13} className="animate-spin" />
+                              ) : (
+                                <Clock size={13} />
+                              )}
+                              {statusMeta.label}
+                            </span>
+                          </td>
+                          <td className="px-6 py-3.5 text-right text-xs text-slate-500 tabular-nums whitespace-nowrap">
+                            {req.processed_at ? new Date(req.processed_at).toLocaleDateString() : '—'}
+                          </td>
+                        </tr>
+                      );
+                    })}
+                  </tbody>
+                </table>
+              </div>
+
+              {/* Mobile List */}
+              <div className="md:hidden divide-y divide-slate-100">
+                {payoutRequests.map((req) => {
+                  const statusMeta = getVendorPayoutStatusMeta(req.status);
+                  const provider = req.momo_provider || profile?.momo_provider || 'MoMo';
+                  const number = req.momo_number || profile?.momo_number || 'Configured';
+                  return (
+                    <div key={req.id} className="p-4 flex justify-between items-start gap-3">
+                      <div className="min-w-0">
+                        <p className="text-sm font-bold text-slate-900 tabular-nums">
+                          {Math.round(Number(req.amount) || 0).toLocaleString()} XAF
+                        </p>
+                        <p className="text-xs text-slate-600 tabular-nums truncate mt-0.5">
+                          {provider} · {number}
+                        </p>
+                        <p className="text-[11px] text-slate-400 tabular-nums mt-0.5">
+                          {new Date(req.created_at).toLocaleString()}
+                        </p>
+                      </div>
+                      <span
+                        className={`shrink-0 inline-flex items-center gap-1 text-xs font-semibold ${statusMeta.textClass}`}
+                      >
+                        {statusMeta.kind === 'PROCESSING' && (
+                          <Loader2 size={11} className="animate-spin" />
+                        )}
+                        {statusMeta.label}
+                      </span>
+                    </div>
+                  );
+                })}
+              </div>
+            </>
           ) : (
-            <div className="text-center py-10 border-2 border-dashed border-slate-100 rounded-2xl bg-slate-50/40">
-              <p className="text-xs font-bold text-slate-400 uppercase tracking-widest">No withdrawal requests submitted yet</p>
+            <div className="text-center py-12 px-4">
+              <Banknote size={30} className="mx-auto text-slate-300 mb-2" />
+              <p className="text-xs font-medium text-slate-500">
+                No withdrawal requests submitted yet.
+              </p>
             </div>
           )}
         </div>
       </div>
 
-      {/* CASH OUT MODAL */}
       <RestaurantWithdrawalModal
         isOpen={isWithdrawModalOpen}
         onClose={() => setIsWithdrawModalOpen(false)}
@@ -628,9 +676,17 @@ export default function Sales({ user, onNavigateSettings }) {
   );
 }
 
-function RestaurantWithdrawalModal({ isOpen, onClose, maxEarnings, profile, onNavigateSettings, onSuccess }) {
+function RestaurantWithdrawalModal({
+  isOpen,
+  onClose,
+  maxEarnings,
+  profile,
+  onNavigateSettings,
+  onSuccess,
+}) {
   const toast = useToast();
   const [submittingLock, setSubmittingLock] = useState(false);
+  const inFlightRef = useRef(false);
   const balance = Math.max(0, Math.floor(Number(maxEarnings) || 0));
   const hasMoMoDetails = Boolean(
     profile && profile.momo_provider && profile.momo_number && profile.momo_account_name
@@ -638,12 +694,14 @@ function RestaurantWithdrawalModal({ isOpen, onClose, maxEarnings, profile, onNa
 
   const withdrawSchema = useMemo(() => {
     return z.object({
-      amount: z
-        .coerce
+      amount: z.coerce
         .number({ invalid_type_error: 'Amount must be a numeric number' })
         .int('Withdrawal amount must be a whole XAF amount')
         .min(1000, 'Minimum withdrawal amount is 1,000 XAF')
-        .max(Math.max(1000, balance), `Amount cannot exceed your available balance (${balance.toLocaleString()} XAF)`),
+        .max(
+          Math.max(1000, balance),
+          `Amount cannot exceed your available balance (${balance.toLocaleString()} XAF)`
+        ),
     });
   }, [balance]);
 
@@ -667,12 +725,13 @@ function RestaurantWithdrawalModal({ isOpen, onClose, maxEarnings, profile, onNa
   }, [isOpen, balance, reset]);
 
   const onSubmit = async (values) => {
-    if (submittingLock) return;
+    if (inFlightRef.current || submittingLock) return;
     if (balance < 1000) {
       toast.warning('Minimum withdrawal is 1,000 XAF.', 'Insufficient Balance');
       return;
     }
 
+    inFlightRef.current = true;
     setSubmittingLock(true);
     try {
       const token = localStorage.getItem('token');
@@ -688,7 +747,10 @@ function RestaurantWithdrawalModal({ isOpen, onClose, maxEarnings, profile, onNa
 
       const responseBody = await res.json().catch(() => ({}));
       if (!res.ok) {
-        toast.error(responseBody.message || responseBody.error || 'Failed to submit payout request.', 'Withdrawal Failed');
+        toast.error(
+          responseBody.message || responseBody.error || 'Failed to submit payout request.',
+          'Withdrawal Failed'
+        );
         return;
       }
 
@@ -701,6 +763,7 @@ function RestaurantWithdrawalModal({ isOpen, onClose, maxEarnings, profile, onNa
     } catch {
       toast.error('Network error submitting payout request. Please retry.', 'Connection Error');
     } finally {
+      inFlightRef.current = false;
       setSubmittingLock(false);
     }
   };
@@ -708,32 +771,44 @@ function RestaurantWithdrawalModal({ isOpen, onClose, maxEarnings, profile, onNa
   if (!isOpen) return null;
 
   return (
-    <div className="fixed inset-0 z-[100] flex items-center justify-center p-3 sm:p-4">
-      <div className="absolute inset-0 bg-slate-900/60 backdrop-blur-sm animate-in fade-in" onClick={() => !isSubmitting && onClose()} />
+    <div className="fixed inset-0 z-[100] flex items-center justify-center p-4">
+      <div
+        className="absolute inset-0 bg-slate-950/50 backdrop-blur-[1px]"
+        onClick={() => !isSubmitting && onClose()}
+      />
 
-      <div className="bg-white rounded-2xl sm:rounded-[32px] w-full max-w-md relative z-10 shadow-2xl animate-in zoom-in-95 border border-slate-100 overflow-hidden max-h-[90vh] flex flex-col">
-        <div className="p-5 sm:p-8 bg-slate-900 text-white flex justify-between items-center shrink-0">
+      <div
+        role="dialog"
+        aria-modal="true"
+        className="bg-white rounded-2xl w-full max-w-md relative z-10 shadow-2xl border border-slate-200 overflow-hidden max-h-[90vh] flex flex-col"
+      >
+        <div className="px-6 py-5 bg-slate-900 text-white flex justify-between items-center shrink-0">
           <div>
-            <h3 className="text-xl sm:text-2xl font-black uppercase tracking-tighter">Request Payout</h3>
-            <p className="text-[10px] font-bold uppercase tracking-widest text-emerald-400 mt-1">Available: {balance.toLocaleString()} XAF</p>
+            <h3 className="text-base font-bold leading-tight">Request Payout</h3>
+            <p className="text-xs font-medium text-emerald-400 mt-0.5 tabular-nums">
+              Available: {balance.toLocaleString()} XAF
+            </p>
           </div>
           <button
             type="button"
+            disabled={isSubmitting}
             onClick={() => !isSubmitting && onClose()}
-            className="w-9 h-9 sm:w-10 sm:h-10 bg-slate-800 rounded-xl flex items-center justify-center text-slate-400 hover:text-white transition-colors cursor-pointer"
+            aria-label="Close modal"
+            className="w-8 h-8 bg-white/15 hover:bg-white/25 rounded-lg flex items-center justify-center text-white transition-colors cursor-pointer disabled:opacity-50"
           >
-            <X size={18} />
+            <X size={16} />
           </button>
         </div>
 
-        <div className="p-5 sm:p-8 overflow-y-auto flex-1">
+        <div className="p-6 overflow-y-auto flex-1">
           {!hasMoMoDetails ? (
-            <div className="bg-rose-50 border border-rose-200 rounded-2xl p-6 text-center space-y-4">
-              <AlertCircle className="mx-auto text-rose-500" size={36} />
+            <div className="bg-rose-50 border border-rose-200 rounded-xl p-5 text-center space-y-4">
+              <AlertCircle className="mx-auto text-rose-600" size={28} />
               <div>
-                <h4 className="text-sm font-black text-rose-900 uppercase tracking-widest mb-2">Missing Payment Info</h4>
-                <p className="text-xs font-medium text-rose-700">
-                  Configure your Mobile Money provider, number, and registered account holder name in the <b>Settings</b> tab before withdrawing funds.
+                <h4 className="text-sm font-semibold text-rose-900">Missing Payment Info</h4>
+                <p className="text-xs text-rose-700 mt-1">
+                  Configure your Mobile Money provider, number, and registered account holder name
+                  in <strong>Settings</strong> before withdrawing funds.
                 </p>
               </div>
               {onNavigateSettings && (
@@ -743,38 +818,60 @@ function RestaurantWithdrawalModal({ isOpen, onClose, maxEarnings, profile, onNa
                     onClose();
                     onNavigateSettings();
                   }}
-                  className="w-full py-3 rounded-xl bg-slate-900 text-white text-xs font-black uppercase tracking-wider hover:bg-indigo-700 transition-colors cursor-pointer"
+                  className="w-full py-2.5 rounded-xl bg-slate-900 text-white text-xs font-semibold hover:bg-indigo-700 transition-colors min-h-[42px] cursor-pointer"
                 >
                   Configure MoMo in Settings
                 </button>
               )}
             </div>
           ) : balance < 1000 ? (
-            <div className="bg-amber-50 border border-amber-200 rounded-2xl p-6 text-center">
-              <AlertCircle className="mx-auto text-amber-500 mb-3" size={36} />
-              <h4 className="text-sm font-black text-amber-900 uppercase tracking-widest mb-2">Minimum 1,000 XAF Required</h4>
-              <p className="text-xs font-medium text-amber-800">
-                Your current available balance is <b>{balance.toLocaleString()} XAF</b>. Complete additional orders to reach the 1,000 XAF withdrawal threshold.
+            <div className="bg-amber-50 border border-amber-200 rounded-xl p-5 text-center space-y-1.5">
+              <AlertCircle className="mx-auto text-amber-600 mb-1" size={28} />
+              <h4 className="text-sm font-semibold text-amber-900">Minimum 1,000 XAF Required</h4>
+              <p className="text-xs text-amber-800">
+                Your current available balance is{' '}
+                <strong className="tabular-nums">{balance.toLocaleString()} XAF</strong>. Complete
+                additional orders to reach 1,000 XAF.
               </p>
             </div>
           ) : (
-            <form onSubmit={handleSubmit(onSubmit)} className="space-y-6">
-              <div className="bg-slate-50 p-5 rounded-2xl border border-slate-200">
-                <p className="text-[9px] font-black text-slate-400 uppercase tracking-widest mb-3 flex items-center gap-1.5">
+            <form
+              onSubmit={(e) => {
+                if (inFlightRef.current) {
+                  e.preventDefault();
+                  return;
+                }
+                handleSubmit(onSubmit)(e);
+              }}
+              className="space-y-4"
+            >
+              <dl className="bg-slate-50 p-4 rounded-xl border border-slate-200 text-xs space-y-1">
+                <dt className="text-slate-500 font-medium flex items-center gap-1.5">
                   <Wallet size={12} /> Verified MoMo Destination
-                </p>
-                <div>
-                  <p className="text-sm font-black text-slate-900 uppercase">{profile?.momo_account_name || 'Verified Account'}</p>
-                  <p className="text-xs font-bold text-indigo-600 mt-1">{profile?.momo_provider} · {profile?.momo_number}</p>
-                </div>
-              </div>
+                </dt>
+                <dd>
+                  <p className="text-sm font-semibold text-slate-900">
+                    {profile?.momo_account_name || 'Verified Account'}
+                  </p>
+                  <p className="text-xs font-medium text-indigo-700 mt-0.5 tabular-nums">
+                    {profile?.momo_provider} · {profile?.momo_number}
+                  </p>
+                </dd>
+              </dl>
 
               <div>
-                <FormLabel required htmlFor="amount" hint={`Max: ${balance.toLocaleString()} XAF`}>
+                <FormLabel
+                  required
+                  htmlFor="amount"
+                  hint={`Max: ${balance.toLocaleString()} XAF`}
+                >
                   Withdrawal Amount (XAF)
                 </FormLabel>
                 <div className="relative">
-                  <Banknote className="absolute left-5 top-1/2 -translate-y-1/2 text-slate-400" size={20} />
+                  <Banknote
+                    className="absolute left-3.5 top-1/2 -translate-y-1/2 text-slate-400 pointer-events-none"
+                    size={16}
+                  />
                   <input
                     id="amount"
                     type="number"
@@ -782,8 +879,10 @@ function RestaurantWithdrawalModal({ isOpen, onClose, maxEarnings, profile, onNa
                     min="1000"
                     max={balance}
                     placeholder="1000"
-                    className={`w-full bg-white border-2 rounded-2xl py-4 pl-14 pr-6 font-black text-xl text-slate-900 outline-none transition-colors ${
-                      errors.amount ? 'border-rose-400 bg-rose-50/20' : 'border-slate-200 focus:border-emerald-500'
+                    className={`w-full bg-white border rounded-xl py-2.5 pl-10 pr-4 font-semibold text-base text-slate-900 tabular-nums outline-none min-h-[44px] ${
+                      errors.amount
+                        ? 'border-rose-400 bg-rose-50/30'
+                        : 'border-slate-200 focus:border-indigo-600 focus:ring-2 focus:ring-indigo-600/15'
                     }`}
                     {...register('amount')}
                   />
@@ -794,13 +893,18 @@ function RestaurantWithdrawalModal({ isOpen, onClose, maxEarnings, profile, onNa
               <button
                 type="submit"
                 disabled={isSubmitting || submittingLock || balance < 1000}
-                className="w-full py-4 rounded-2xl font-black text-[10px] uppercase tracking-widest bg-emerald-500 text-white shadow-lg shadow-emerald-200 hover:bg-emerald-600 transition-all hover:-translate-y-1 flex items-center justify-center gap-2 disabled:opacity-50 disabled:transform-none cursor-pointer"
+                className="w-full py-2.5 rounded-xl font-semibold text-xs bg-emerald-600 hover:bg-emerald-700 text-white transition-colors flex items-center justify-center gap-2 min-h-[44px] disabled:opacity-50 cursor-pointer"
               >
-                {isSubmitting || submittingLock ? <Loader2 size={18} className="animate-spin" /> : <Banknote size={18} />}
+                {isSubmitting || submittingLock ? (
+                  <Loader2 size={15} className="animate-spin" />
+                ) : (
+                  <Banknote size={15} />
+                )}
                 Submit Transfer Request
               </button>
-              <p className="text-center text-[9px] font-bold text-slate-400 uppercase tracking-widest mt-2">
-                Requested funds are reserved until Admin approves or refunds your Mobile Money transfer.
+              <p className="text-center text-xs text-slate-500">
+                Requested funds are reserved until Admin approves or refunds your Mobile Money
+                transfer.
               </p>
             </form>
           )}

@@ -2,7 +2,7 @@ import { z } from 'zod';
 
 // 📞 Phone validation helper (Cameroon formats: 6XXXXXXXX or +237 6XXXXXXXX or standard 9-12 digits)
 export const phoneRegex = /^(?:\+?237\s?)?[62]\d{8}$|^[+]?[\d\s-]{8,15}$/;
-export const momoNumberRegex = /^(?:\+?237\s?)?6[5-9]\d{7}$|^6[5-9]\d{7}$|^\d{9}$/;
+export const momoNumberRegex = /^(?:\+?237\s?)?6[5-9]\d{7}$/;
 
 // 🔐 Authentication Schemas
 export const loginSchema = z.object({

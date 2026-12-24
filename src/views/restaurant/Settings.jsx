@@ -248,9 +248,13 @@ export default function RestaurantSettings({ zones = [] }) {
       payload.append('prep_time', values.prep_time);
       payload.append('tags', JSON.stringify(formattedTags));
       payload.append('minimum_order_value', parseFloat(values.minimum_order_value) || 0);
-      if (values.momo_provider) payload.append('momo_provider', values.momo_provider);
-      payload.append('momo_number', (values.momo_number || '').replace(/\s+/g, ''));
-      payload.append('momo_account_name', (values.momo_account_name || '').trim());
+      const trimmedMomoNum = (values.momo_number || '').replace(/\s+/g, '');
+      const trimmedMomoName = (values.momo_account_name || '').trim();
+      if (values.momo_provider && (trimmedMomoNum || trimmedMomoName)) {
+        payload.append('momo_provider', values.momo_provider);
+      }
+      payload.append('momo_number', trimmedMomoNum);
+      payload.append('momo_account_name', trimmedMomoName);
 
       if (logoFile) payload.append('logo', logoFile);
       if (coverFile) payload.append('cover', coverFile);
