@@ -19,7 +19,9 @@ export const API_URL =
 const derivedBaseUrl =
   envApiUrl && envApiUrl !== '/api' && !envApiUrl.startsWith('/')
     ? envApiUrl.replace(/\/api\/?$/, '')
-    : DEFAULT_BACKEND_ORIGIN;
+    : useDevProxy && typeof window !== 'undefined'
+      ? window.location.origin
+      : DEFAULT_BACKEND_ORIGIN;
 
 export const BASE_URL = envSocketUrl || derivedBaseUrl;
 

@@ -147,7 +147,6 @@ export default function App() {
   const [locations, setLocations] = useState(DEFAULT_ZONES);
   const [restaurantsList, setRestaurantsList] = useState([]); 
   const [platformSettings, setPlatformSettings] = useState(() => getCachedPlatformSettings());
-  const [loading, setLoading] = useState(false);
 
   // 💾 SAVE VIEW
   useEffect(() => {
@@ -167,54 +166,68 @@ export default function App() {
       setActiveView('Dashboard');
   };
 
-  // 🔄 SYNC DATA
+  // 🔄 SYNC DATA (non-blocking, parallel, with timeout)
   useEffect(() => {
-    if (user && user.token) {
-      let isMounted = true;
-      const fetchGlobalData = async () => {
-        setLoading(true);
-        try {
-          // 1. Fetch Zones
-          try {
-            const zonesData = await fetchLiveZones();
-            if (isMounted && zonesData && zonesData.length > 0) setLocations(zonesData);
-          } catch {
-            // Keep default locations
-          }
+    if (!user || !user.token) return undefined;
+    let isMounted = true;
+    const restController = new AbortController();
+    const restTimeoutId = setTimeout(() => restController.abort(), 15000);
 
-          // 2. Fetch Admin-Only Global Resources
-          if (user.role === 'admin') {
-            const [restRes, settingsData] = await Promise.all([
-              fetch(`${API_URL}/admin/restaurants`, {
-                headers: { 'Authorization': `Bearer ${user.token}` }
-              }),
-              fetchPlatformSettings(user.token, true),
-            ]);
+    const fetchGlobalData = async () => {
+      try {
+        const zonesPromise = fetchLiveZones().catch(() => null);
+        const settingsPromise = fetchPlatformSettings(user.token, user.role === 'admin').catch(() => null);
+        const restPromise =
+          user.role === 'admin'
+            ? fetch(`${API_URL}/admin/restaurants`, {
+                headers: { Authorization: `Bearer ${user.token}` },
+                signal: restController.signal,
+              }).catch(() => null)
+            : Promise.resolve(null);
 
-            if (isMounted && restRes.ok) {
-              const restData = await restRes.json();
-              if (Array.isArray(restData)) setRestaurantsList(restData);
-            }
-            if (isMounted && settingsData) {
-              setPlatformSettings(settingsData);
-            }
-          } else {
-            const settingsData = await fetchPlatformSettings(user.token, false);
-            if (isMounted && settingsData) {
-              setPlatformSettings(settingsData);
-            }
-          }
-        } catch (error) {
-          console.error("⚠️ Sync Warning:", error);
-        } finally {
-          if (isMounted) setLoading(false);
+        const [zonesData, settingsData, restRes] = await Promise.all([
+          zonesPromise,
+          settingsPromise,
+          restPromise,
+        ]);
+
+        if (!isMounted) return;
+
+        if (zonesData && zonesData.length > 0) {
+          setLocations(zonesData);
         }
-      };
-      fetchGlobalData();
-      return () => {
-        isMounted = false;
-      };
-    }
+        if (settingsData) {
+          setPlatformSettings(settingsData);
+        }
+        if (restRes) {
+          if (restRes.status === 401) {
+            console.warn('Session expired (401) — signing out.');
+            localStorage.removeItem('zamdey_user');
+            localStorage.removeItem('zamdey_last_view');
+            localStorage.removeItem('token');
+            setUser(null);
+            setActiveView('Dashboard');
+            return;
+          }
+          if (restRes.ok) {
+            const restData = await restRes.json().catch(() => null);
+            const list = Array.isArray(restData) ? restData : restData?.restaurants;
+            if (Array.isArray(list)) setRestaurantsList(list);
+          }
+        }
+      } catch (error) {
+        console.error('⚠️ Sync Warning:', error);
+      } finally {
+        clearTimeout(restTimeoutId);
+      }
+    };
+
+    fetchGlobalData();
+    return () => {
+      isMounted = false;
+      clearTimeout(restTimeoutId);
+      restController.abort();
+    };
   }, [user]);
 
   // 📡 KEEP PLATFORM SUPPORT SETTINGS IN SYNC ACROSS TABS & SESSIONS
@@ -401,12 +414,7 @@ export default function App() {
         
         {/* VIEW CONTAINER */}
         <div className="mt-4 sm:mt-8">
-          {loading ? (
-            <div className="flex flex-col items-center justify-center h-64 space-y-4">
-               <div className="animate-spin w-8 h-8 border-4 border-slate-900 border-t-transparent rounded-full"></div>
-               <p className="text-[10px] font-black uppercase tracking-widest text-slate-400">Syncing Data...</p>
-            </div>
-          ) : renderView()}
+          {renderView()}
         </div>
         
         {/* 🍳 VENDOR MOBILE QUICK-NAV */}

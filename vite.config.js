@@ -23,6 +23,20 @@ export default defineConfig({
           });
         },
       },
+      '/socket.io': {
+        target: 'https://api.zamdey.com',
+        changeOrigin: true,
+        secure: true,
+        ws: true,
+        configure: (proxy) => {
+          proxy.on('proxyReq', (proxyReq) => {
+            proxyReq.setHeader('Origin', 'https://zamdey.com');
+          });
+          proxy.on('proxyReqWs', (proxyReq) => {
+            proxyReq.setHeader('Origin', 'https://zamdey.com');
+          });
+        },
+      },
     },
   },
 })
