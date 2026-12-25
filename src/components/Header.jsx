@@ -180,8 +180,19 @@ export default function Header({ activeView, userRole, identity, onLogout, platf
 
         // 🎧 Listen for standard notifications
         socket.on('new_notification', (newNotif) => {
-            setNotifications(prev => [newNotif, ...prev]);
-            setUnreadCount(prev => prev + 1);
+            if (!newNotif || typeof newNotif !== 'object') return;
+            const notifItem = {
+              id: newNotif.id || `local-${Date.now()}-${Math.random().toString(36).slice(2, 6)}`,
+              title: newNotif.title || 'Notification',
+              body: newNotif.body || newNotif.message || '',
+              created_at: newNotif.created_at || new Date().toISOString(),
+              is_read: Boolean(newNotif.is_read),
+            };
+            setNotifications((prev) => {
+              if (prev.some((n) => n && n.id === notifItem.id)) return prev;
+              return [notifItem, ...prev];
+            });
+            setUnreadCount((prev) => prev + 1);
             playLoudAlarm();
         });
 
@@ -335,7 +346,9 @@ export default function Header({ activeView, userRole, identity, onLogout, platf
                                       <p className={`text-xs font-black uppercase ${!notif.is_read ? 'text-slate-900' : 'text-slate-700'}`}>{notif.title}</p>
                                       <p className="text-[11px] text-slate-500 leading-snug mt-1">{notif.body}</p>
                                       <p className="text-[9px] font-bold text-slate-400 uppercase tracking-widest mt-2">
-                                          {new Date(notif.created_at).toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' })}
+                                          {notif.created_at && !Number.isNaN(new Date(notif.created_at).getTime())
+                                            ? new Date(notif.created_at).toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' })
+                                            : 'Just now'}
                                       </p>
                                   </div>
                               </button>

@@ -147,18 +147,36 @@ export default function Inventory() {
     mode: 'onTouched',
   });
 
+  const fetchAbortRef = useRef(null);
+
+  useEffect(() => {
+    return () => {
+      fetchAbortRef.current?.abort();
+    };
+  }, []);
+
   // 1. SYNC: Fetch Vendor's Own Menu
   const fetchMenu = useCallback(async () => {
+    fetchAbortRef.current?.abort();
+    const controller = new AbortController();
+    fetchAbortRef.current = controller;
+    let timedOut = false;
+    const timeoutId = setTimeout(() => {
+      timedOut = true;
+      controller.abort();
+    }, 15000);
     try {
       const token = localStorage.getItem('token');
       if (!token) {
         setLoading(false);
+        notifySessionExpired();
         return;
       }
 
       const res = await fetch(`${API_URL}/restaurant/menu`, {
         headers: { Authorization: `Bearer ${token}` },
         cache: 'no-store',
+        signal: controller.signal,
       });
 
       if (res.ok) {
@@ -166,7 +184,7 @@ export default function Inventory() {
         const items = Array.isArray(data)
           ? data
           : data?.items || data?.menu || data?.data || [];
-        setMenu(items);
+        setMenu(Array.isArray(items) ? items : []);
         setLoadError('');
       } else if (res.status === 401) {
         notifySessionExpired();
@@ -183,12 +201,19 @@ export default function Inventory() {
         toast.error(msg, 'Load Error');
       }
     } catch (error) {
+      if (error?.name === 'AbortError' && !timedOut) return;
       console.error('Menu fetch error:', error);
-      const msg = 'Network error loading restaurant menu.';
+      const msg = timedOut
+        ? 'Request timed out loading restaurant menu.'
+        : 'Network error loading restaurant menu.';
       setLoadError(msg);
       toast.error(msg, 'Connection Error');
     } finally {
-      setLoading(false);
+      clearTimeout(timeoutId);
+      if (fetchAbortRef.current === controller) {
+        fetchAbortRef.current = null;
+        setLoading(false);
+      }
     }
   }, [toast]);
 
@@ -220,7 +245,7 @@ export default function Inventory() {
     setIsPopular(Boolean(item.is_popular));
     reset({
       name: item.name || '',
-      price: item.price || 1000,
+      price: Number(item.price) || 1000,
       category: item.category || 'Main Dish',
       description: item.description || '',
       image: rawPath || '',
@@ -265,6 +290,10 @@ export default function Inventory() {
   // SAVE ITEM WITH MULTIPART + JSON PERSISTENCE SUPPORT
   const onSaveItem = async (data) => {
     const token = localStorage.getItem('token');
+    if (!token) {
+      notifySessionExpired();
+      return;
+    }
     const prevMenu = [...menu];
     const isEdit = Boolean(activeItem?.id && !String(activeItem.id).startsWith('item-'));
     const existingRawPath = getItemImagePath(activeItem);
@@ -745,7 +774,7 @@ export default function Inventory() {
             onClick={closePanel}
           />
           <div className="fixed inset-x-0 bottom-0 top-12 sm:inset-y-4 sm:left-auto sm:right-4 w-full sm:w-[480px] max-w-full bg-white z-[100] rounded-t-3xl sm:rounded-3xl border border-slate-200 flex flex-col animate-in slide-in-from-bottom sm:slide-in-from-right duration-300 shadow-2xl">
-            <form onSubmit={handleSubmit(onSaveItem)} className="h-full flex flex-col">
+            <form onSubmit={(e) => handleSubmit(onSaveItem)(e)} noValidate className="h-full flex flex-col">
               <div className="p-4 sm:p-6 border-b border-slate-100 flex justify-between items-center shrink-0">
                 <h2 className="text-lg sm:text-xl font-black text-slate-900 uppercase flex items-center gap-2">
                   <Sparkles className="text-indigo-600" size={20} />{' '}
@@ -850,7 +879,8 @@ export default function Inventory() {
                       <input
                         id="item-price"
                         type="number"
-                        step="100"
+                        step="any"
+                        min="100"
                         placeholder="2500"
                         className={`w-full bg-slate-50 border rounded-xl py-3 px-4 font-bold text-slate-900 outline-none transition-all text-sm tabular-nums ${
                           errors.price

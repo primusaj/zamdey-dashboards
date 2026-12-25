@@ -35,7 +35,7 @@ const restaurantStoreSchema = z.object({
   zone_id: z.string().min(1, 'Please designate a delivery operating zone'),
   minimum_order_value: z
     .coerce
-    .number({ invalid_type_error: 'Minimum order must be a valid number' })
+    .number({ error: 'Minimum order must be a valid number' })
     .min(0, 'Minimum order cannot be negative'),
   momo_provider: z.enum(['MTN', 'ORANGE', '']).optional().default(''),
   momo_number: z
@@ -94,6 +94,16 @@ export default function RestaurantSettings({ zones = [] }) {
   const [coverFile, setCoverFile] = useState(null);
   const logoInputRef = useRef(null);
   const coverInputRef = useRef(null);
+  const fetchAbortRef = useRef(null);
+  const createdUrlsRef = useRef([]);
+
+  useEffect(() => {
+    const urls = createdUrlsRef.current;
+    return () => {
+      fetchAbortRef.current?.abort();
+      urls.forEach((url) => URL.revokeObjectURL(url));
+    };
+  }, []);
 
   const {
     register,
@@ -168,27 +178,39 @@ export default function RestaurantSettings({ zones = [] }) {
     [formatImageUrl, reset]
   );
 
-  const fetchProfile = useCallback(async () => {
+  const fetchProfile = useCallback(async ({ silentOnError = false } = {}) => {
+    fetchAbortRef.current?.abort();
+    const controller = new AbortController();
+    fetchAbortRef.current = controller;
+    let timedOut = false;
+    const timeoutId = setTimeout(() => {
+      timedOut = true;
+      controller.abort();
+    }, 15000);
     try {
       const token = localStorage.getItem('token');
       if (!token) {
         setLoading(false);
+        notifySessionExpired();
         return;
       }
 
       const res = await fetch(`${API_URL}/restaurant/profile`, {
         headers: { Authorization: `Bearer ${token}` },
         cache: 'no-store',
+        signal: controller.signal,
       });
 
       if (res.ok) {
-        const data = await res.json();
-        applyProfileToState(data, false, zones[0]?.id || '');
+        const data = await res.json().catch(() => ({}));
+        const firstRealZoneId =
+          zones.find((z) => z?.id && !z._isFallback && !String(z.id).startsWith('zone-'))?.id || '';
+        applyProfileToState(data, false, firstRealZoneId);
         setLoadError('');
       } else if (res.status === 401) {
         notifySessionExpired();
         setLoadError('HTTP 401: Session expired. Please sign in again.');
-      } else {
+      } else if (!silentOnError) {
         const errBody = await res.json().catch(() => ({}));
         const safe = getFriendlyErrorMessage(
           errBody?.message || errBody?.error,
@@ -200,12 +222,19 @@ export default function RestaurantSettings({ zones = [] }) {
         toast.error(msg, 'Load Error');
       }
     } catch (error) {
+      if ((error?.name === 'AbortError' && !timedOut) || silentOnError) return;
       console.error('Settings sync failed:', error);
-      const msg = 'Network error loading storefront settings.';
+      const msg = timedOut
+        ? 'Request timed out loading storefront settings.'
+        : 'Network error loading storefront settings.';
       setLoadError(msg);
       toast.error(msg, 'Connection Error');
     } finally {
-      setLoading(false);
+      clearTimeout(timeoutId);
+      if (fetchAbortRef.current === controller) {
+        fetchAbortRef.current = null;
+        setLoading(false);
+      }
     }
   }, [applyProfileToState, toast, zones]);
 
@@ -216,7 +245,7 @@ export default function RestaurantSettings({ zones = [] }) {
 
   // Handle Local File Selection & Preview Generation
   const handleImageChange = (e, type) => {
-    const file = e.target.files[0];
+    const file = e.target.files?.[0];
     if (!file) return;
 
     if (!file.type.startsWith('image/')) {
@@ -230,6 +259,7 @@ export default function RestaurantSettings({ zones = [] }) {
     }
 
     const previewUrl = URL.createObjectURL(file);
+    createdUrlsRef.current.push(previewUrl);
     
     if (type === 'logo') {
       setLogoPreview(previewUrl);
@@ -287,7 +317,7 @@ export default function RestaurantSettings({ zones = [] }) {
         setLogoFile(null);
         setCoverFile(null);
         applyProfileToState(resData, false, values.zone_id);
-        await fetchProfile();
+        await fetchProfile({ silentOnError: true });
         toast.success("Storefront settings and profile branding updated successfully!", "Settings Published");
       } else if (res.status === 401) {
         notifySessionExpired();
@@ -428,7 +458,7 @@ export default function RestaurantSettings({ zones = [] }) {
             </div>
             <button
               type="button"
-              onClick={fetchProfile}
+              onClick={() => fetchProfile()}
               className="px-4 py-2 rounded-lg bg-amber-600 text-white text-xs font-semibold hover:bg-amber-700 inline-flex items-center justify-center gap-1.5 cursor-pointer shrink-0"
             >
               <RefreshCw size={13} /> Retry
@@ -459,7 +489,7 @@ export default function RestaurantSettings({ zones = [] }) {
         </div>
 
         {/* 📝 VALIDATED SETTINGS FORM */}
-        <form onSubmit={handleSubmit(onSubmit)} className="space-y-6 sm:space-y-8">
+        <form onSubmit={(e) => handleSubmit(onSubmit)(e)} noValidate className="space-y-6 sm:space-y-8">
           
           {/* SECTION 1: SYSTEM IDENTITY (Read Only) */}
           <div className="bg-white rounded-2xl sm:rounded-[32px] p-4 sm:p-8 shadow-sm border border-slate-100">

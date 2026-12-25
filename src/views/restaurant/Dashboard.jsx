@@ -32,9 +32,27 @@ const StatCard = ({ title, value, icon: Icon, color, subtext }) => (
   </div>
 );
 
+const ACTIVE_ORDER_STATUSES = [
+  'PENDING',
+  'CONFIRMED',
+  'PREPARING',
+  'READY_FOR_PICKUP',
+  'RIDER_ASSIGNED',
+  'ACCEPTED',
+];
+
+const normalizeOrderStatus = (status) => String(status || '').trim().toUpperCase();
+
+const formatOrderTime = (value) => {
+  if (!value) return '—';
+  const date = new Date(value);
+  if (Number.isNaN(date.getTime())) return '—';
+  return date.toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' });
+};
+
 const OrderCard = ({ order, onUpdateStatus, onHandover }) => {
   const [confirmingReject, setConfirmingReject] = useState(false);
-  const status = String(order.status || '').toUpperCase();
+  const status = normalizeOrderStatus(order.status);
   const paymentStatus = String(order.payment_status || 'PENDING').toUpperCase();
   const isPaid = paymentStatus === 'IN_ESCROW' || paymentStatus === 'SETTLED';
   const isPaymentFailed = paymentStatus === 'FAILED';
@@ -58,8 +76,8 @@ const OrderCard = ({ order, onUpdateStatus, onHandover }) => {
     <div className={`bg-white p-3.5 sm:p-4 rounded-xl shadow-sm border mb-4 animate-in fade-in slide-in-from-bottom-2 ${isAccepted ? 'border-emerald-200 bg-emerald-50/30' : isPaymentFailed ? 'border-rose-200' : 'border-slate-200'}`}>
       <div className="flex justify-between items-start mb-3 gap-2">
         <div>
-          <span className="font-bold text-base sm:text-lg text-slate-800">#{order.ticket_number}</span>
-          <p className="text-xs text-slate-500">{new Date(order.created_at).toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' })}</p>
+          <span className="font-bold text-base sm:text-lg text-slate-800">#{order.ticket_number || String(order.id || '').slice(0, 6)}</span>
+          <p className="text-xs text-slate-500">{formatOrderTime(order.created_at)}</p>
         </div>
         <div className="flex flex-col items-end gap-1 shrink-0">
           <span className={`px-2 py-0.5 rounded-md text-[10px] font-bold uppercase
@@ -202,32 +220,43 @@ export default function RestaurantDashboard({ restaurantName }) {
   const socketRef = useRef(null);
   const profileRef = useRef(null);
   const hasShownErrorRef = useRef(false);
+  const inFlightRef = useRef(false);
+  const isMountedRef = useRef(true);
 
   const joinVendorRooms = useCallback((socket, prof) => {
     if (!socket || !prof) return;
     if (prof.id) {
       socket.emit('join_profile_room', { role: 'RESTAURANT', profileId: prof.id });
+      socket.emit('join_profile_room', { role: 'restaurant', profileId: prof.id });
       socket.emit('join_vendor_room', prof.id);
     }
     if (prof.user_id && prof.user_id !== prof.id) {
       socket.emit('join_profile_room', { role: 'RESTAURANT', profileId: prof.user_id });
+      socket.emit('join_profile_room', { role: 'restaurant', profileId: prof.user_id });
     }
     if (prof.zone_id) {
       socket.emit('join_zone_room', String(prof.zone_id));
     }
   }, []);
 
-  const fetchDashboard = useCallback(async () => {
+  const fetchDashboard = useCallback(async (force = false) => {
+    if (inFlightRef.current && force !== true) return null;
+    inFlightRef.current = true;
     const controller = new AbortController();
     const timeoutId = setTimeout(() => controller.abort(), 15000);
     try {
       const token = localStorage.getItem('token');
-      if (!token) return null;
+      if (!token) {
+        notifySessionExpired();
+        return null;
+      }
 
       const [dashboardRes, statsRes] = await Promise.all([
         fetch(`${API_URL}/restaurant/dashboard`, { headers: { 'Authorization': `Bearer ${token}` }, signal: controller.signal }),
         fetch(`${API_URL}/restaurant/stats`, { headers: { 'Authorization': `Bearer ${token}` }, signal: controller.signal })
       ]);
+
+      if (!isMountedRef.current) return null;
 
       if (dashboardRes.status === 401 || statsRes.status === 401) {
         notifySessionExpired();
@@ -235,29 +264,43 @@ export default function RestaurantDashboard({ restaurantName }) {
       }
       
       if (dashboardRes.ok) {
-        const dashData = await dashboardRes.json();
+        const dashData = await dashboardRes.json().catch(() => ({}));
+        if (!isMountedRef.current) return null;
 
-        const activeOrders = (Array.isArray(dashData.orders) ? dashData.orders : []).filter((o) =>
-          ['PENDING', 'CONFIRMED', 'PREPARING', 'READY_FOR_PICKUP', 'RIDER_ASSIGNED', 'ACCEPTED'].includes(o.status)
+        const rawOrders = Array.isArray(dashData?.orders)
+          ? dashData.orders
+          : Array.isArray(dashData?.data?.orders)
+            ? dashData.data.orders
+            : [];
+        const activeOrders = rawOrders.filter((o) =>
+          ACTIVE_ORDER_STATUSES.includes(normalizeOrderStatus(o?.status))
         );
+        const resolvedProfile = dashData?.profile || dashData?.restaurant || dashData?.data?.profile || null;
 
         setOrders(activeOrders);
-        setProfile(dashData.profile);
+        setProfile(resolvedProfile);
 
-        if (dashData.profile) {
+        if (resolvedProfile) {
           const prevZoneId = profileRef.current?.zone_id;
-          profileRef.current = dashData.profile;
-          if (socketRef.current?.connected && prevZoneId !== dashData.profile.zone_id) {
-            joinVendorRooms(socketRef.current, dashData.profile);
+          profileRef.current = resolvedProfile;
+          if (socketRef.current?.connected && prevZoneId !== resolvedProfile.zone_id) {
+            joinVendorRooms(socketRef.current, resolvedProfile);
           }
         }
 
         if (statsRes.ok) {
-          const statsData = await statsRes.json();
-          setStats(statsData);
+          const statsData = await statsRes.json().catch(() => ({}));
+          if (!isMountedRef.current) return null;
+          setStats({
+            net_earnings: 0,
+            active_count: 0,
+            ...(statsData && typeof statsData === 'object' ? statsData : {}),
+          });
           setLoadError(null);
+          hasShownErrorRef.current = false;
         } else {
           const statsErr = await statsRes.json().catch(() => ({}));
+          if (!isMountedRef.current) return null;
           const msg = getFriendlyErrorMessage(
             statsErr?.message || statsErr?.error,
             'Could not load earnings stats.',
@@ -265,11 +308,11 @@ export default function RestaurantDashboard({ restaurantName }) {
           );
           setLoadError(`Stats HTTP ${statsRes.status}: ${msg}`);
         }
-        hasShownErrorRef.current = false;
         
-        return dashData.profile;
+        return resolvedProfile;
       } else {
         const errBody = await dashboardRes.json().catch(() => ({}));
+        if (!isMountedRef.current) return null;
         const msg = getFriendlyErrorMessage(
           errBody?.message || errBody?.error,
           'Could not load restaurant kitchen overview.',
@@ -282,6 +325,7 @@ export default function RestaurantDashboard({ restaurantName }) {
         }
       }
     } catch (error) {
+      if (!isMountedRef.current) return null;
       console.error('Dashboard Fetch Error:', error);
       const isTimeout = error?.name === 'AbortError';
       const msg = isTimeout
@@ -294,13 +338,16 @@ export default function RestaurantDashboard({ restaurantName }) {
       }
     } finally {
       clearTimeout(timeoutId);
-      setLoading(false);
+      inFlightRef.current = false;
+      if (isMountedRef.current) {
+        setLoading(false);
+      }
     }
     return null;
   }, [joinVendorRooms, toast]);
 
   useEffect(() => {
-    let mounted = true;
+    isMountedRef.current = true;
     const token = localStorage.getItem('token');
 
     const socket = io(BASE_URL, {
@@ -314,44 +361,50 @@ export default function RestaurantDashboard({ restaurantName }) {
     socketRef.current = socket;
 
     const refresh = () => {
-      if (mounted) fetchDashboard();
+      if (isMountedRef.current) fetchDashboard(false);
     };
 
-    const handleWakeUp = () => {
-      refresh();
-    };
-
-    socket.on('connect', () => {
-      if (!mounted) return;
+    const handleConnect = () => {
+      if (!isMountedRef.current) return;
       if (profileRef.current) {
         joinVendorRooms(socket, profileRef.current);
       }
-      fetchDashboard();
-    });
+    };
 
-    socket.on('kitchen_wake_up', handleWakeUp);
-    socket.on('order_paid', handleWakeUp);
+    const handleReconnect = () => {
+      if (!isMountedRef.current) return;
+      if (profileRef.current) {
+        joinVendorRooms(socket, profileRef.current);
+      }
+      fetchDashboard(false);
+    };
+
+    socket.on('connect', handleConnect);
+    socket.io.on('reconnect', handleReconnect);
+    socket.on('kitchen_wake_up', refresh);
+    socket.on('order_paid', refresh);
     socket.on('new_notification', refresh);
     socket.on('broadcast_removed', refresh);
     socket.on('handshake_complete', refresh);
     socket.on('order_revoked', refresh);
 
     const setupSocket = async () => {
-      const fetchedProfile = await fetchDashboard();
-      if (fetchedProfile && mounted) {
+      const fetchedProfile = await fetchDashboard(true);
+      if (fetchedProfile && isMountedRef.current) {
         socket.connect();
       }
     };
 
     setupSocket();
-    const interval = setInterval(fetchDashboard, 5000);
+    const interval = setInterval(() => fetchDashboard(false), 5000);
 
     return () => {
-      mounted = false;
+      isMountedRef.current = false;
       clearInterval(interval);
-      socket.off('connect');
-      socket.off('kitchen_wake_up', handleWakeUp);
-      socket.off('order_paid', handleWakeUp);
+      socket.off('connect', handleConnect);
+      socket.io.off('reconnect', handleReconnect);
+      socket.off('kitchen_wake_up', refresh);
+      socket.off('order_paid', refresh);
       socket.off('new_notification', refresh);
       socket.off('broadcast_removed', refresh);
       socket.off('handshake_complete', refresh);
@@ -379,9 +432,21 @@ export default function RestaurantDashboard({ restaurantName }) {
         body,
       });
 
+      if (res.status === 401) {
+        setOrders(previousOrders);
+        notifySessionExpired();
+        return;
+      }
+
       if (!res.ok) {
         const errorData = await res.json().catch(() => ({}));
-        throw new Error(errorData.error || errorData.message || 'Server rejected update');
+        throw new Error(
+          getFriendlyErrorMessage(
+            errorData.error || errorData.message,
+            'Server rejected update.',
+            res.status
+          )
+        );
       }
 
       if (newStatus === 'CONFIRMED') {
@@ -393,7 +458,7 @@ export default function RestaurantDashboard({ restaurantName }) {
       } else if (newStatus === 'CANCELLED') {
         toast.info('Order cancelled.', 'Order Rejected');
       }
-      setTimeout(fetchDashboard, 400);
+      setTimeout(() => fetchDashboard(true), 400);
     } catch (error) {
       toast.error(`Failed to update status: ${error.message}`, 'Update Error');
       setOrders(previousOrders);
@@ -412,19 +477,34 @@ export default function RestaurantDashboard({ restaurantName }) {
         headers: { 'Authorization': `Bearer ${token}` }
       });
 
-      if (!res.ok) throw new Error('Handshake failed to verify');
+      if (res.status === 401) {
+        setOrders(previousOrders);
+        notifySessionExpired();
+        return;
+      }
+
+      if (!res.ok) {
+        const errData = await res.json().catch(() => ({}));
+        throw new Error(
+          getFriendlyErrorMessage(
+            errData.error || errData.message,
+            'Handshake failed to verify.',
+            res.status
+          )
+        );
+      }
       toast.success('Meal handed over to rider!', 'Handover Recorded');
-      setTimeout(fetchDashboard, 400);
+      setTimeout(() => fetchDashboard(true), 400);
     } catch (error) {
       toast.error(`Handover sync failed: ${error.message}. Please check connection.`, 'Handover Error');
       setOrders(previousOrders);
     }
   };
 
-  const pendingOrders = orders.filter((o) => o.status === 'PENDING' || o.status === 'CONFIRMED');
-  const preparingOrders = orders.filter((o) => o.status === 'PREPARING');
+  const pendingOrders = orders.filter((o) => ['PENDING', 'CONFIRMED'].includes(normalizeOrderStatus(o.status)));
+  const preparingOrders = orders.filter((o) => normalizeOrderStatus(o.status) === 'PREPARING');
   const outboundOrders = orders.filter((o) =>
-    ['READY_FOR_PICKUP', 'RIDER_ASSIGNED', 'ACCEPTED'].includes(o.status)
+    ['READY_FOR_PICKUP', 'RIDER_ASSIGNED', 'ACCEPTED'].includes(normalizeOrderStatus(o.status))
   );
 
   if (loading) return (
@@ -454,7 +534,7 @@ export default function RestaurantDashboard({ restaurantName }) {
           </div>
           <button
             type="button"
-            onClick={() => fetchDashboard()}
+            onClick={() => fetchDashboard(true)}
             className="px-3.5 py-2 bg-white border border-amber-200 rounded-lg text-xs font-semibold text-amber-900 hover:bg-amber-100 shrink-0 cursor-pointer"
           >
             Retry

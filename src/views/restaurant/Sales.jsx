@@ -93,6 +93,32 @@ function getVendorPayoutStatusMeta(status) {
   return { textClass: 'text-amber-700', label: 'Pending Approval', kind: 'PENDING' };
 }
 
+const formatSafeDateTime = (value) => {
+  if (!value) return '—';
+  const d = new Date(value);
+  if (Number.isNaN(d.getTime())) return '—';
+  return d.toLocaleString();
+};
+
+const formatSafeShortDateTime = (value) => {
+  if (!value) return '—';
+  const d = new Date(value);
+  if (Number.isNaN(d.getTime())) return '—';
+  return d.toLocaleString([], {
+    month: 'short',
+    day: 'numeric',
+    hour: '2-digit',
+    minute: '2-digit',
+  });
+};
+
+const formatSafeDate = (value) => {
+  if (!value) return '—';
+  const d = new Date(value);
+  if (Number.isNaN(d.getTime())) return '—';
+  return d.toLocaleDateString();
+};
+
 export default function Sales({ user, onNavigateSettings }) {
   const toast = useToast();
   const [data, setData] = useState(null);
@@ -103,24 +129,40 @@ export default function Sales({ user, onNavigateSettings }) {
   const [loadError, setLoadError] = useState(null);
   const [period, setPeriod] = useState('7 Days');
   const [isWithdrawModalOpen, setIsWithdrawModalOpen] = useState(false);
+  const profileIdRef = useRef(null);
+  const isMountedRef = useRef(true);
+
+  useEffect(() => {
+    isMountedRef.current = true;
+    return () => {
+      isMountedRef.current = false;
+    };
+  }, []);
 
   const fetchData = useCallback(
     async (manual = false) => {
       if (manual) setRefreshing(true);
+      const controller = new AbortController();
+      const timeoutId = setTimeout(() => controller.abort(), 15000);
       try {
         const token = localStorage.getItem('token');
         if (!token) {
-          setLoading(false);
-          setRefreshing(false);
+          if (isMountedRef.current) {
+            setLoading(false);
+            setRefreshing(false);
+          }
+          notifySessionExpired();
           return;
         }
 
         const headers = { Authorization: `Bearer ${token}` };
         const [statsRes, profileRes, requestsRes] = await Promise.all([
-          fetch(`${API_URL}/restaurant/stats`, { headers }),
-          fetch(`${API_URL}/restaurant/profile`, { headers }),
-          fetch(`${API_URL}/restaurant/payout-requests`, { headers }).catch(() => null),
+          fetch(`${API_URL}/restaurant/stats`, { headers, signal: controller.signal }),
+          fetch(`${API_URL}/restaurant/profile`, { headers, signal: controller.signal }),
+          fetch(`${API_URL}/restaurant/payout-requests`, { headers, signal: controller.signal }).catch(() => null),
         ]);
+
+        if (!isMountedRef.current) return;
 
         if (
           statsRes.status === 401 ||
@@ -134,8 +176,8 @@ export default function Sales({ user, onNavigateSettings }) {
         const errors = [];
         let statsJson = null;
         if (statsRes.ok) {
-          statsJson = await statsRes.json();
-          setData(statsJson);
+          statsJson = await statsRes.json().catch(() => ({}));
+          if (isMountedRef.current) setData(statsJson);
         } else {
           const errBody = await statsRes.json().catch(() => ({}));
           errors.push(
@@ -148,8 +190,12 @@ export default function Sales({ user, onNavigateSettings }) {
         }
 
         if (profileRes.ok) {
-          const profileJson = await profileRes.json();
-          setProfile(profileJson);
+          const profileJson = await profileRes.json().catch(() => null);
+          if (profileJson && isMountedRef.current) {
+            const resolvedProfile = profileJson.profile || profileJson.restaurant || profileJson;
+            setProfile(resolvedProfile);
+            profileIdRef.current = resolvedProfile?.id || null;
+          }
         } else {
           const errBody = await profileRes.json().catch(() => ({}));
           errors.push(
@@ -162,11 +208,11 @@ export default function Sales({ user, onNavigateSettings }) {
         }
 
         if (requestsRes && requestsRes.ok) {
-          const reqPayload = await requestsRes.json();
+          const reqPayload = await requestsRes.json().catch(() => []);
           const list = Array.isArray(reqPayload) ? reqPayload : reqPayload?.requests || [];
-          setPayoutRequests(list);
+          if (isMountedRef.current) setPayoutRequests(Array.isArray(list) ? list : []);
         } else if (Array.isArray(statsJson?.payout_requests)) {
-          setPayoutRequests(statsJson.payout_requests);
+          if (isMountedRef.current) setPayoutRequests(statsJson.payout_requests);
         } else if (requestsRes && !requestsRes.ok) {
           const errBody = await requestsRes.json().catch(() => ({}));
           errors.push(
@@ -178,17 +224,24 @@ export default function Sales({ user, onNavigateSettings }) {
           );
         }
 
-        setLoadError(errors.length > 0 ? errors.join(' · ') : null);
+        if (isMountedRef.current) setLoadError(errors.length > 0 ? errors.join(' · ') : null);
       } catch (error) {
+        if (!isMountedRef.current) return;
         console.error('Fetch error:', error);
-        const msg = 'Could not sync latest financial ledger.';
+        const msg =
+          error?.name === 'AbortError'
+            ? 'Request timed out syncing financial ledger.'
+            : 'Could not sync latest financial ledger.';
         setLoadError(msg);
         if (manual) {
           toast.error(msg, 'Sync Error');
         }
       } finally {
-        setLoading(false);
-        setRefreshing(false);
+        clearTimeout(timeoutId);
+        if (isMountedRef.current) {
+          setLoading(false);
+          setRefreshing(false);
+        }
       }
     },
     [toast]
@@ -210,10 +263,12 @@ export default function Sales({ user, onNavigateSettings }) {
 
     const joinRooms = () => {
       if (user?.id) {
+        socket.emit('join_profile_room', { role: 'RESTAURANT', profileId: user.id });
         socket.emit('join_profile_room', { role: 'restaurant', profileId: user.id });
       }
-      if (user?.profile_id || profile?.id) {
-        const profileId = user?.profile_id || profile?.id;
+      const profileId = user?.profile_id || profileIdRef.current;
+      if (profileId) {
+        socket.emit('join_profile_room', { role: 'RESTAURANT', profileId });
         socket.emit('join_profile_room', { role: 'restaurant', profileId });
         socket.emit('join_vendor_room', profileId);
       }
@@ -225,21 +280,23 @@ export default function Sales({ user, onNavigateSettings }) {
       }
     };
 
+    const handlePayoutUpdated = () => fetchData(false);
+
     socket.on('connect', joinRooms);
     if (socket.connected) joinRooms();
     socket.on('new_notification', handlePayoutEvent);
-    socket.on('payout_updated', () => fetchData(false));
+    socket.on('payout_updated', handlePayoutUpdated);
 
     return () => {
       socket.off('connect', joinRooms);
       socket.off('new_notification', handlePayoutEvent);
-      socket.off('payout_updated');
+      socket.off('payout_updated', handlePayoutUpdated);
       socket.disconnect();
     };
-  }, [fetchData, profile?.id, user?.id, user?.profile_id]);
+  }, [fetchData, user?.id, user?.profile_id]);
 
   const chartData = useMemo(() => {
-    if (!data?.orders) return [];
+    if (!Array.isArray(data?.orders)) return [];
 
     const now = new Date();
     const todayStart = new Date(now.getFullYear(), now.getMonth(), now.getDate());
@@ -281,9 +338,10 @@ export default function Sales({ user, onNavigateSettings }) {
     }
 
     data.orders
-      .filter((o) => o.status === 'DELIVERED')
+      .filter((o) => String(o?.status || '').toUpperCase() === 'DELIVERED')
       .forEach((order) => {
         const date = new Date(order.created_at);
+        if (Number.isNaN(date.getTime())) return;
         const orderDayStart = new Date(date.getFullYear(), date.getMonth(), date.getDate());
         const amount = Number(order.restaurant_profit) || 0;
 
@@ -489,8 +547,8 @@ export default function Sales({ user, onNavigateSettings }) {
             </span>
           </div>
 
-          <div className="flex-1 w-full min-h-[260px] sm:min-h-[320px]">
-            <ResponsiveContainer width="100%" height="100%">
+          <div className="w-full min-w-0 h-[260px] sm:h-[320px]">
+            <ResponsiveContainer width="100%" height="100%" minWidth={0}>
               <AreaChart data={chartData} margin={{ top: 10, right: 10, left: -16, bottom: 0 }}>
                 <defs>
                   <linearGradient id="colorProfit" x1="0" y1="0" x2="0" y2="1">
@@ -541,8 +599,8 @@ export default function Sales({ user, onNavigateSettings }) {
           </div>
 
           <div className="flex-1 overflow-y-auto divide-y divide-slate-100 max-h-[380px]">
-            {data?.orders
-              ?.filter((o) => o.status === 'DELIVERED')
+            {(Array.isArray(data?.orders) ? data.orders : [])
+              .filter((o) => String(o?.status || '').toUpperCase() === 'DELIVERED')
               .slice(0, 10)
               .map((order) => (
                 <div key={order.id} className="px-5 py-3.5 flex justify-between items-center gap-3">
@@ -555,12 +613,7 @@ export default function Sales({ user, onNavigateSettings }) {
                         #{order.ticket_number}
                       </p>
                       <p className="text-[11px] text-slate-500 tabular-nums">
-                        {new Date(order.created_at).toLocaleString([], {
-                          month: 'short',
-                          day: 'numeric',
-                          hour: '2-digit',
-                          minute: '2-digit',
-                        })}
+                        {formatSafeShortDateTime(order.created_at)}
                       </p>
                     </div>
                   </div>
@@ -573,7 +626,7 @@ export default function Sales({ user, onNavigateSettings }) {
                 </div>
               ))}
 
-            {(!data?.orders || data.orders.filter((o) => o.status === 'DELIVERED').length === 0) && (
+            {(!Array.isArray(data?.orders) || data.orders.filter((o) => String(o?.status || '').toUpperCase() === 'DELIVERED').length === 0) && (
               <div className="text-center py-14 px-4">
                 <Wallet size={30} className="mx-auto text-slate-300 mb-2" />
                 <p className="text-xs font-semibold text-slate-600">No settled orders yet</p>
@@ -636,7 +689,7 @@ export default function Sales({ user, onNavigateSettings }) {
                       return (
                         <tr key={req.id} className="hover:bg-slate-50/90 transition-colors">
                           <td className="px-6 py-3.5 font-medium text-slate-700 tabular-nums whitespace-nowrap">
-                            {new Date(req.created_at).toLocaleString()}
+                            {formatSafeDateTime(req.created_at)}
                           </td>
                           <td className="px-4 py-3.5 whitespace-nowrap">
                             <p className="font-medium text-slate-900 tabular-nums">
@@ -669,7 +722,7 @@ export default function Sales({ user, onNavigateSettings }) {
                             </span>
                           </td>
                           <td className="px-6 py-3.5 text-right text-xs text-slate-500 tabular-nums whitespace-nowrap">
-                            {req.processed_at ? new Date(req.processed_at).toLocaleDateString() : '—'}
+                            {req.processed_at ? formatSafeDate(req.processed_at) : '—'}
                           </td>
                         </tr>
                       );
@@ -694,7 +747,7 @@ export default function Sales({ user, onNavigateSettings }) {
                           {provider} · {number}
                         </p>
                         <p className="text-[11px] text-slate-400 tabular-nums mt-0.5">
-                          {new Date(req.created_at).toLocaleString()}
+                          {formatSafeDateTime(req.created_at)}
                         </p>
                       </div>
                       <span
@@ -757,7 +810,7 @@ function RestaurantWithdrawalModal({
   const withdrawSchema = useMemo(() => {
     return z.object({
       amount: z.coerce
-        .number({ invalid_type_error: 'Amount must be a numeric number' })
+        .number({ error: 'Amount must be a numeric number' })
         .int('Withdrawal amount must be a whole XAF amount')
         .min(1000, 'Minimum withdrawal amount is 1,000 XAF')
         .max(
@@ -808,9 +861,17 @@ function RestaurantWithdrawalModal({
       });
 
       const responseBody = await res.json().catch(() => ({}));
+      if (res.status === 401) {
+        notifySessionExpired();
+        return;
+      }
       if (!res.ok) {
         toast.error(
-          responseBody.message || responseBody.error || 'Failed to submit payout request.',
+          getFriendlyErrorMessage(
+            responseBody.message || responseBody.error,
+            'Failed to submit payout request.',
+            res.status
+          ),
           'Withdrawal Failed'
         );
         return;
@@ -898,6 +959,7 @@ function RestaurantWithdrawalModal({
             </div>
           ) : (
             <form
+              noValidate
               onSubmit={(e) => {
                 if (inFlightRef.current) {
                   e.preventDefault();
