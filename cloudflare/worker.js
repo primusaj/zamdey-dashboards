@@ -110,7 +110,12 @@ export default {
   async fetch(request, env) {
     const url = new URL(request.url);
 
-    if (url.pathname.startsWith('/api/') || url.pathname === '/api') {
+    if (
+      url.pathname.startsWith('/api/') ||
+      url.pathname === '/api' ||
+      url.pathname.startsWith('/uploads/') ||
+      url.pathname === '/uploads'
+    ) {
       return proxyApiRequest(request, env);
     }
 
