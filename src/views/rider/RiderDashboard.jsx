@@ -21,7 +21,7 @@ import {
 } from 'lucide-react';
 import { useToast } from '../../context/ToastContext';
 import { otpVerificationSchema } from '../../schemas';
-import { API_URL, BASE_URL, fetchLiveZones, getWhatsAppHref, hasRealZones } from '../../config';
+import { API_URL, BASE_URL, fetchLiveZones, getWhatsAppHref, hasRealZones, notifySessionExpired } from '../../config';
 import { io } from 'socket.io-client';
 
 const ACCEPT_ERROR_MESSAGES = {
@@ -224,6 +224,8 @@ export default function RiderDashboard({ zones: propZones = [], platformSettings
   const fetchDashboardState = useCallback(
     async (manual = false) => {
       if (manual) setIsRefreshing(true);
+      const controller = new AbortController();
+      const timeoutId = setTimeout(() => controller.abort(), 15000);
       try {
         const token = localStorage.getItem('token');
         if (!token) {
@@ -234,12 +236,17 @@ export default function RiderDashboard({ zones: propZones = [], platformSettings
         const headers = { Authorization: `Bearer ${token}` };
 
         const [profileRes, ordersRes, fetchedZones] = await Promise.all([
-          fetch(`${API_URL}/rider/profile`, { headers }),
-          fetch(`${API_URL}/rider/orders`, { headers }),
+          fetch(`${API_URL}/rider/profile`, { headers, signal: controller.signal }),
+          fetch(`${API_URL}/rider/orders`, { headers, signal: controller.signal }),
           hasRealZones(zonesRef.current)
             ? Promise.resolve(zonesRef.current)
             : fetchLiveZones(),
         ]);
+
+        if (profileRes.status === 401 || ordersRes.status === 401) {
+          notifySessionExpired();
+          return null;
+        }
 
         if (hasRealZones(fetchedZones)) {
           const hadRealZones = hasRealZones(zonesRef.current);
@@ -295,6 +302,7 @@ export default function RiderDashboard({ zones: propZones = [], platformSettings
         setSyncError('Unable to reach the dispatch server. Retrying automatically.');
         return null;
       } finally {
+        clearTimeout(timeoutId);
         setLoading(false);
         if (manual) setIsRefreshing(false);
       }

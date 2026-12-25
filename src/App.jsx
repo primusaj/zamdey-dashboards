@@ -45,6 +45,7 @@ import {
   PLATFORM_SETTINGS_CHANNEL,
   PLATFORM_SETTINGS_EVENT,
   PLATFORM_SETTINGS_STORAGE_KEY,
+  SESSION_EXPIRED_EVENT,
   fetchLiveZones,
   fetchPlatformSettings,
   getCachedPlatformSettings,
@@ -93,13 +94,18 @@ export default function App() {
       try {
         const savedUser = localStorage.getItem('zamdey_user');
         const savedToken = localStorage.getItem('token');
-        
-        if (savedUser && savedToken) {
+        const hasValidToken =
+          Boolean(savedToken) && savedToken !== 'null' && savedToken !== 'undefined';
+
+        if (savedUser && hasValidToken) {
             const parsed = JSON.parse(savedUser);
-            return normalizeUser(parsed, savedToken);
+            const normalized = normalizeUser(parsed, savedToken);
+            if (normalized?.role && ['admin', 'vendor', 'rider'].includes(normalized.role)) {
+              return normalized;
+            }
         }
         return null;
-      } catch (e) {
+      } catch {
         return null;
       }
   });
@@ -166,32 +172,60 @@ export default function App() {
       setActiveView('Dashboard');
   };
 
-  // 🔄 SYNC DATA (non-blocking, parallel, with timeout)
+  // 🔄 SYNC DATA & VERIFY SESSION FOR ALL ROLES (non-blocking, parallel, with timeout)
   useEffect(() => {
     if (!user || !user.token) return undefined;
     let isMounted = true;
-    const restController = new AbortController();
-    const restTimeoutId = setTimeout(() => restController.abort(), 15000);
+    const syncController = new AbortController();
+    const syncTimeoutId = setTimeout(() => syncController.abort(), 15000);
+
+    const clearSession = () => {
+      localStorage.removeItem('zamdey_user');
+      localStorage.removeItem('zamdey_last_view');
+      localStorage.removeItem('token');
+      setUser(null);
+      setActiveView('Dashboard');
+    };
+
+    const handleSessionExpired = () => {
+      if (!isMounted) return;
+      console.warn('Session expired — signing out.');
+      clearSession();
+    };
+
+    window.addEventListener(SESSION_EXPIRED_EVENT, handleSessionExpired);
 
     const fetchGlobalData = async () => {
       try {
+        const headers = { Authorization: `Bearer ${user.token}` };
+        const profilePromise = fetch(`${API_URL}/auth/profile`, {
+          headers,
+          signal: syncController.signal,
+        }).catch(() => null);
         const zonesPromise = fetchLiveZones().catch(() => null);
         const settingsPromise = fetchPlatformSettings(user.token, user.role === 'admin').catch(() => null);
         const restPromise =
           user.role === 'admin'
             ? fetch(`${API_URL}/admin/restaurants`, {
-                headers: { Authorization: `Bearer ${user.token}` },
-                signal: restController.signal,
+                headers,
+                signal: syncController.signal,
               }).catch(() => null)
             : Promise.resolve(null);
 
-        const [zonesData, settingsData, restRes] = await Promise.all([
+        const [profileRes, zonesData, settingsData, restRes] = await Promise.all([
+          profilePromise,
           zonesPromise,
           settingsPromise,
           restPromise,
         ]);
 
         if (!isMounted) return;
+
+        if (profileRes && profileRes.status === 401) {
+          console.warn('Session expired (401 on /auth/profile) — signing out.');
+          clearSession();
+          return;
+        }
 
         if (zonesData && zonesData.length > 0) {
           setLocations(zonesData);
@@ -201,12 +235,8 @@ export default function App() {
         }
         if (restRes) {
           if (restRes.status === 401) {
-            console.warn('Session expired (401) — signing out.');
-            localStorage.removeItem('zamdey_user');
-            localStorage.removeItem('zamdey_last_view');
-            localStorage.removeItem('token');
-            setUser(null);
-            setActiveView('Dashboard');
+            console.warn('Session expired (401 on /admin/restaurants) — signing out.');
+            clearSession();
             return;
           }
           if (restRes.ok) {
@@ -218,15 +248,16 @@ export default function App() {
       } catch (error) {
         console.error('⚠️ Sync Warning:', error);
       } finally {
-        clearTimeout(restTimeoutId);
+        clearTimeout(syncTimeoutId);
       }
     };
 
     fetchGlobalData();
     return () => {
       isMounted = false;
-      clearTimeout(restTimeoutId);
-      restController.abort();
+      clearTimeout(syncTimeoutId);
+      syncController.abort();
+      window.removeEventListener(SESSION_EXPIRED_EVENT, handleSessionExpired);
     };
   }, [user]);
 

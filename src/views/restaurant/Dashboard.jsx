@@ -12,7 +12,7 @@ import {
   Package
 } from 'lucide-react';
 import { io } from 'socket.io-client';
-import { API_URL, BASE_URL } from '../../config';
+import { API_URL, BASE_URL, notifySessionExpired } from '../../config';
 import { useToast } from '../../context/ToastContext';
 
 // --- COMPONENTS ---
@@ -216,14 +216,21 @@ export default function RestaurantDashboard({ restaurantName }) {
   }, []);
 
   const fetchDashboard = useCallback(async () => {
+    const controller = new AbortController();
+    const timeoutId = setTimeout(() => controller.abort(), 15000);
     try {
       const token = localStorage.getItem('token');
       if (!token) return null;
 
       const [dashboardRes, statsRes] = await Promise.all([
-        fetch(`${API_URL}/restaurant/dashboard`, { headers: { 'Authorization': `Bearer ${token}` } }),
-        fetch(`${API_URL}/restaurant/stats`, { headers: { 'Authorization': `Bearer ${token}` } })
+        fetch(`${API_URL}/restaurant/dashboard`, { headers: { 'Authorization': `Bearer ${token}` }, signal: controller.signal }),
+        fetch(`${API_URL}/restaurant/stats`, { headers: { 'Authorization': `Bearer ${token}` }, signal: controller.signal })
       ]);
+
+      if (dashboardRes.status === 401 || statsRes.status === 401) {
+        notifySessionExpired();
+        return null;
+      }
       
       if (dashboardRes.ok) {
         const dashData = await dashboardRes.json();
@@ -261,6 +268,7 @@ export default function RestaurantDashboard({ restaurantName }) {
         toast.error('Network error syncing dashboard.', 'Connection Error');
       }
     } finally {
+      clearTimeout(timeoutId);
       setLoading(false);
     }
     return null;

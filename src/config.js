@@ -6,15 +6,30 @@ const DEFAULT_BACKEND_ORIGIN =
 const envApiUrl = (import.meta.env.VITE_API_URL || '').trim().replace(/\/+$/, '');
 const envSocketUrl = (import.meta.env.VITE_SOCKET_URL || '').trim().replace(/\/+$/, '');
 
+const hostname =
+  typeof window !== 'undefined' ? window.location.hostname.toLowerCase() : '';
+
+const isLocalhost = hostname === 'localhost' || hostname === '127.0.0.1';
+
+const isCloudflareProxyHost =
+  Boolean(hostname) &&
+  hostname !== 'api.zamdey.com' &&
+  (hostname === 'zamdey.com' ||
+    hostname === 'www.zamdey.com' ||
+    hostname.endsWith('.zamdey.com') ||
+    hostname.endsWith('.pages.dev') ||
+    hostname.endsWith('.workers.dev'));
+
 const useDevProxy =
   !envApiUrl &&
   import.meta.env.DEV &&
   typeof window !== 'undefined' &&
-  window.location.hostname !== 'localhost' &&
-  window.location.hostname !== '127.0.0.1';
+  !isLocalhost;
+
+const useSameOriginApiProxy = !envApiUrl && (useDevProxy || isCloudflareProxyHost);
 
 export const API_URL =
-  envApiUrl || (useDevProxy ? '/api' : `${DEFAULT_BACKEND_ORIGIN}/api`);
+  envApiUrl || (useSameOriginApiProxy ? '/api' : `${DEFAULT_BACKEND_ORIGIN}/api`);
 
 const derivedBaseUrl =
   envApiUrl && envApiUrl !== '/api' && !envApiUrl.startsWith('/')
@@ -24,6 +39,14 @@ const derivedBaseUrl =
       : DEFAULT_BACKEND_ORIGIN;
 
 export const BASE_URL = envSocketUrl || derivedBaseUrl;
+
+export const SESSION_EXPIRED_EVENT = 'zamdey:session_expired';
+
+export function notifySessionExpired() {
+  if (typeof window !== 'undefined') {
+    window.dispatchEvent(new CustomEvent(SESSION_EXPIRED_EVENT));
+  }
+}
 
 export const DEFAULT_ZONES = [
   { id: 'zone-douala-1', name: 'Douala - Akwa / Bonanjo', base_price: 1000, is_active: true, status: 'Active', risk: 'Low', _isFallback: true },

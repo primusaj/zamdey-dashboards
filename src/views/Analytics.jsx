@@ -9,7 +9,7 @@ import {
 } from 'lucide-react';
 
 // 🔗 CONFIG
-import { API_URL } from '../config';
+import { API_URL, notifySessionExpired } from '../config';
 import { useToast } from '../context/ToastContext';
 
 const STAT_COLOR_STYLES = {
@@ -98,11 +98,19 @@ export default function Analytics() {
   // 🔄 SYNC DATA (Delegating heavy math to the backend)
   const fetchAnalytics = useCallback(async (manual = false, showError = false) => {
     if (manual) setIsSyncing(true);
+    const controller = new AbortController();
+    const timeoutId = setTimeout(() => controller.abort(), 15000);
     try {
       const token = localStorage.getItem('token');
       const res = await fetch(`${API_URL}/admin/analytics`, { 
-          headers: { 'Authorization': `Bearer ${token}` } 
+          headers: { 'Authorization': `Bearer ${token}` },
+          signal: controller.signal,
       });
+
+      if (res.status === 401) {
+         notifySessionExpired();
+         return;
+      }
 
       if (res.ok) {
          const data = await res.json();
@@ -116,6 +124,7 @@ export default function Analytics() {
         toast.error('Network error syncing analytics.', 'Connection Error');
       }
     } finally {
+      clearTimeout(timeoutId);
       setLoading(false);
       if (manual) setTimeout(() => setIsSyncing(false), 500); // UI feel
     }

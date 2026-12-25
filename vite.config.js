@@ -21,7 +21,19 @@ export default defineConfig({
           proxy.on('proxyReq', (proxyReq) => {
             proxyReq.setHeader('Origin', 'https://zamdey.com');
           });
+          proxy.on('proxyRes', (proxyRes, req) => {
+            const incomingOrigin = req.headers.origin;
+            if (incomingOrigin) {
+              proxyRes.headers['access-control-allow-origin'] = incomingOrigin;
+              proxyRes.headers['access-control-allow-credentials'] = 'true';
+            }
+          });
         },
+      },
+      '/uploads': {
+        target: 'https://api.zamdey.com',
+        changeOrigin: true,
+        secure: true,
       },
       '/socket.io': {
         target: 'https://api.zamdey.com',
@@ -34,6 +46,13 @@ export default defineConfig({
           });
           proxy.on('proxyReqWs', (proxyReq) => {
             proxyReq.setHeader('Origin', 'https://zamdey.com');
+          });
+          proxy.on('proxyRes', (proxyRes, req) => {
+            const incomingOrigin = req.headers.origin;
+            if (incomingOrigin) {
+              proxyRes.headers['access-control-allow-origin'] = incomingOrigin;
+              proxyRes.headers['access-control-allow-credentials'] = 'true';
+            }
           });
         },
       },
