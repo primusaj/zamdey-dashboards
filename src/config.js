@@ -9,8 +9,6 @@ const envSocketUrl = (import.meta.env.VITE_SOCKET_URL || '').trim().replace(/\/+
 const hostname =
   typeof window !== 'undefined' ? window.location.hostname.toLowerCase() : '';
 
-const isLocalhost = hostname === 'localhost' || hostname === '127.0.0.1';
-
 const isCloudflareProxyHost =
   Boolean(hostname) &&
   hostname !== 'api.zamdey.com' &&
@@ -20,13 +18,10 @@ const isCloudflareProxyHost =
     hostname.endsWith('.pages.dev') ||
     hostname.endsWith('.workers.dev'));
 
-const useDevProxy =
-  !envApiUrl &&
-  import.meta.env.DEV &&
-  typeof window !== 'undefined' &&
-  !isLocalhost;
-
-const useSameOriginApiProxy = !envApiUrl && (useDevProxy || isCloudflareProxyHost);
+// On Cloudflare hosts (zamdey.com, *.pages.dev, *.workers.dev), proxy REST through /api.
+// Everywhere else (including AI Studio ais-dev/ais-pre *.run.app and localhost), talk directly
+// to api.zamdey.com so the AI Studio frontend proxy does not intercept /api/* with a 302 redirect.
+const useSameOriginApiProxy = !envApiUrl && isCloudflareProxyHost;
 
 export const API_URL =
   envApiUrl || (useSameOriginApiProxy ? '/api' : `${DEFAULT_BACKEND_ORIGIN}/api`);
@@ -34,9 +29,7 @@ export const API_URL =
 const derivedBaseUrl =
   envApiUrl && envApiUrl !== '/api' && !envApiUrl.startsWith('/')
     ? envApiUrl.replace(/\/api\/?$/, '')
-    : useDevProxy && typeof window !== 'undefined'
-      ? window.location.origin
-      : DEFAULT_BACKEND_ORIGIN;
+    : DEFAULT_BACKEND_ORIGIN;
 
 export const BASE_URL = envSocketUrl || derivedBaseUrl;
 

@@ -340,7 +340,8 @@ export default function Login({ onLogin, onOpenPolicy }) {
           toast.error(msg, 'Authentication Failed');
         }
       }
-    } catch {
+    } catch (error) {
+      console.error('Login request failed:', error);
       const msg = 'Unable to reach the authentication server. Please check your connection.';
       setAuthBanner({ type: 'error', message: msg });
       toast.error(msg, 'Connection Error');
