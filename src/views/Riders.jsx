@@ -331,21 +331,7 @@ export default function Riders({ locations = [] }) {
       try {
         const token = localStorage.getItem('token');
         const headers = { Authorization: `Bearer ${token}` };
-        const [res, usersRes] = await Promise.all([
-          fetch(`${API_URL}/admin/riders`, { headers }),
-          fetch(`${API_URL}/admin/users`, { headers }).catch(() => null),
-        ]);
-
-        const userEmailById = new Map();
-        if (usersRes && usersRes.ok) {
-          const usersPayload = await usersRes.json().catch(() => []);
-          const usersArr = Array.isArray(usersPayload)
-            ? usersPayload
-            : usersPayload?.users || usersPayload?.data || [];
-          usersArr.forEach((u) => {
-            if (u?.id && u?.email) userEmailById.set(String(u.id), u.email);
-          });
-        }
+        const res = await fetch(`${API_URL}/admin/riders`, { headers });
 
         if (!res.ok) {
           toast.error('Could not load rider fleet roster.', 'Sync Failed');
@@ -356,11 +342,7 @@ export default function Riders({ locations = [] }) {
 
         const cleanData = rawList.map((r) => ({
           ...r,
-          email:
-            r.email ||
-            r.user?.email ||
-            (r.user_id ? userEmailById.get(String(r.user_id)) : '') ||
-            '',
+          email: r.email || r.user?.email || '',
           account_status: String(r.account_status || 'PENDING').toUpperCase(),
           wallet_balance: Number(r.wallet_balance) || 0,
           commission_rate: Number(r.commission_rate ?? 20),
@@ -432,12 +414,10 @@ export default function Riders({ locations = [] }) {
       const data = await res.json().catch(() => ({}));
       if (!res.ok) {
         setRiders(prevRiders);
-        const serverMsg = data.message || data.error;
-        const hint =
-          res.status === 500 || serverMsg === 'Delete failed'
-            ? 'Backend rejected deletion (this rider likely has linked orders or transactions). Deploy the backend deleteRider fix or use Suspend instead.'
-            : serverMsg || 'Failed to delete rider.';
-        toast.error(hint, 'Delete Failed');
+        toast.error(
+          data.message || data.error || 'Failed to delete rider.',
+          'Delete Failed'
+        );
         return;
       }
       toast.success(`Rider ${rider.name} deleted from fleet roster.`, 'Rider Removed');
@@ -1217,9 +1197,8 @@ function RiderContractModal({ isOpen, rider, zones = [], modalType, onClose, onS
         } else {
           const zErr = await zoneRes.json().catch(() => ({}));
           toast.warning(
-            zErr.message ||
-              'Commission saved, but the backend /admin/riders/:id/zone route is missing to save the zone change.',
-            'Zone Endpoint Needed'
+            zErr.message || 'Commission saved, but the zone change could not be updated.',
+            'Zone Update Failed'
           );
         }
       }

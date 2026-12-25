@@ -422,12 +422,8 @@ export default function Customers() {
         }
         const headers = { Authorization: `Bearer ${token}` };
 
-        const [custRes, usersRoleRes, usersRes, ordersRes] = await Promise.all([
+        const [custRes, ordersRes] = await Promise.all([
           fetch(`${API_URL}/admin/customers`, { headers, cache: 'no-store' }).catch(() => null),
-          fetch(`${API_URL}/admin/users?role=CUSTOMER`, { headers, cache: 'no-store' }).catch(
-            () => null
-          ),
-          fetch(`${API_URL}/admin/users`, { headers, cache: 'no-store' }).catch(() => null),
           fetch(`${API_URL}/admin/orders`, { headers, cache: 'no-store' }).catch(() => null),
         ]);
 
@@ -476,18 +472,6 @@ export default function Customers() {
           const custJson = await custRes.json().catch(() => []);
           const custList = extractArray(custJson, ['customers', 'users', 'data', 'items']);
           custList.forEach((c) => upsertCustomer(c, false));
-        }
-
-        if (usersRoleRes && usersRoleRes.ok) {
-          anySuccess = true;
-          const usersJson = await usersRoleRes.json().catch(() => []);
-          const usersList = extractArray(usersJson, ['users', 'customers', 'data', 'items']);
-          usersList.forEach((u) => upsertCustomer(u, true));
-        } else if (usersRes && usersRes.ok) {
-          anySuccess = true;
-          const usersJson = await usersRes.json().catch(() => []);
-          const usersList = extractArray(usersJson, ['users', 'customers', 'data', 'items']);
-          usersList.forEach((u) => upsertCustomer(u, true));
         }
 
         const guestMap = new Map();

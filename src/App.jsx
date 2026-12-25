@@ -355,7 +355,7 @@ export default function App() {
         case 'Restaurants':  return <Restaurants locations={locations} restaurants={restaurantsList} />;
         case 'Finances':     return <Finances restaurants={restaurantsList} />;
         case 'Customers':    return <Customers />;
-        case 'Complaints':   return <Complaints platformSettings={platformSettings} />;
+        case 'Complaints':   return <Complaints user={user} platformSettings={platformSettings} />;
         case 'Settings':     return (
                                <AdminSettings
                                  platformSettings={platformSettings}

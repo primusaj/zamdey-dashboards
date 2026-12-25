@@ -259,6 +259,7 @@ export default function Inventory() {
       description: data.description ? data.description.trim() : '',
       is_popular: isPopular,
       is_available: activeItem ? Boolean(activeItem.is_available) : true,
+      ...(activeItem?.promo_price != null ? { promo_price: Number(activeItem.promo_price) } : {}),
     };
 
     const tempId = activeItem?.id || `item-${Date.now()}`;
@@ -287,10 +288,12 @@ export default function Inventory() {
         const formData = new FormData();
         formData.append('name', baseFields.name);
         formData.append('price', String(baseFields.price));
+        if (baseFields.promo_price != null) {
+          formData.append('promo_price', String(baseFields.promo_price));
+        }
         formData.append('category', baseFields.category);
         formData.append('description', baseFields.description);
         formData.append('is_popular', String(baseFields.is_popular));
-        formData.append('is_available', String(baseFields.is_available));
         formData.append('image', selectedFile);
 
         response = await fetch(endpoint, {

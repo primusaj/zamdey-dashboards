@@ -29,8 +29,10 @@ import { API_URL } from '../config';
 function RestaurantDetailDrawer({
   restaurant,
   zoneLabel,
+  locations = [],
   onClose,
   onSaveCommission,
+  onSaveZone,
   onToggleSuspend,
   onRequestDelete,
   onPrev,
@@ -42,6 +44,7 @@ function RestaurantDetailDrawer({
   const [editingCommission, setEditingCommission] = useState(false);
   const [commissionInput, setCommissionInput] = useState('');
   const [savingCommission, setSavingCommission] = useState(false);
+  const [savingZone, setSavingZone] = useState(false);
   const [togglingStatus, setTogglingStatus] = useState(false);
 
   useEffect(() => {
@@ -210,8 +213,36 @@ function RestaurantDetailDrawer({
                   <MapPin size={13} className="text-slate-400" />
                   Operating Zone
                 </dt>
-                <dd className="font-medium text-slate-800 mt-1">
-                  {zoneLabel || 'Unassigned'}
+                <dd className="mt-1">
+                  {locations.length > 0 ? (
+                    <div className="flex items-center gap-2">
+                      <select
+                        value={restaurant.zone_id || ''}
+                        disabled={savingZone}
+                        onChange={async (e) => {
+                          const nextZoneId = e.target.value;
+                          if (!nextZoneId) return;
+                          setSavingZone(true);
+                          await onSaveZone(restaurant.id, nextZoneId);
+                          setSavingZone(false);
+                        }}
+                        aria-label="Operating zone"
+                        className="w-full bg-white border border-slate-200 rounded-lg px-2.5 py-1.5 text-xs font-semibold text-slate-900 outline-none focus:border-indigo-600 disabled:opacity-50"
+                      >
+                        <option value="" disabled>
+                          {zoneLabel || 'Select zone'}
+                        </option>
+                        {locations.map((z) => (
+                          <option key={z.id} value={z.id}>
+                            {z.name}
+                          </option>
+                        ))}
+                      </select>
+                      {savingZone && <Loader2 size={14} className="animate-spin text-indigo-600 shrink-0" />}
+                    </div>
+                  ) : (
+                    <span className="font-medium text-slate-800">{zoneLabel || 'Unassigned'}</span>
+                  )}
                 </dd>
               </div>
 
@@ -382,21 +413,7 @@ export default function Restaurants({ locations = [] }) {
       try {
         const token = localStorage.getItem('token');
         const headers = { Authorization: `Bearer ${token}` };
-        const [res, usersRes] = await Promise.all([
-          fetch(`${API_URL}/admin/restaurants`, { headers }),
-          fetch(`${API_URL}/admin/users`, { headers }).catch(() => null),
-        ]);
-
-        const userEmailById = new Map();
-        if (usersRes && usersRes.ok) {
-          const usersPayload = await usersRes.json().catch(() => []);
-          const usersArr = Array.isArray(usersPayload)
-            ? usersPayload
-            : usersPayload?.users || usersPayload?.data || [];
-          usersArr.forEach((u) => {
-            if (u?.id && u?.email) userEmailById.set(String(u.id), u.email);
-          });
-        }
+        const res = await fetch(`${API_URL}/admin/restaurants`, { headers });
 
         if (res.ok) {
           const data = await res.json();
@@ -404,12 +421,7 @@ export default function Restaurants({ locations = [] }) {
           setRestaurants(
             list.map((r) => ({
               ...r,
-              email:
-                r.email ||
-                r.owner_email ||
-                r.user?.email ||
-                (r.user_id ? userEmailById.get(String(r.user_id)) : '') ||
-                '',
+              email: r.email || r.owner_email || r.user?.email || '',
               account_status: String(r.account_status || r.status || 'ACTIVE').toUpperCase(),
             }))
           );
@@ -465,6 +477,46 @@ export default function Restaurants({ locations = [] }) {
       return true;
     } catch {
       toast.error('Network error updating commission rate. Please retry.', 'Connection Error');
+      return false;
+    }
+  };
+
+  const handleSaveZone = async (id, zoneId) => {
+    try {
+      const token = localStorage.getItem('token');
+      const matchedZone = (locations || []).find((z) => String(z.id) === String(zoneId));
+      const res = await fetch(`${API_URL}/admin/restaurants/${id}/zone`, {
+        method: 'PATCH',
+        headers: { 'Content-Type': 'application/json', Authorization: `Bearer ${token}` },
+        body: JSON.stringify({
+          zone_id: zoneId,
+          ...(matchedZone?.name ? { zone_name: matchedZone.name } : {}),
+        }),
+      });
+
+      const data = await res.json().catch(() => ({}));
+      if (!res.ok) {
+        toast.error(data.message || data.error || 'Failed to update operating zone.', 'Zone Update Failed');
+        return false;
+      }
+
+      const resolvedName = data.zone || matchedZone?.name || '';
+      setRestaurants((prev) =>
+        prev.map((r) =>
+          r.id === id
+            ? {
+                ...r,
+                zone_id: data.zone_id || zoneId,
+                zone: resolvedName ? { ...(typeof r.zone === 'object' ? r.zone : {}), id: zoneId, name: resolvedName } : r.zone,
+                current_zone: resolvedName || r.current_zone,
+              }
+            : r
+        )
+      );
+      toast.success(`Operating zone updated to ${resolvedName || 'selected zone'}.`, 'Zone Saved');
+      return true;
+    } catch {
+      toast.error('Network error updating operating zone.', 'Connection Error');
       return false;
     }
   };
@@ -535,12 +587,10 @@ export default function Restaurants({ locations = [] }) {
       const data = await res.json().catch(() => ({}));
       if (!res.ok) {
         setRestaurants(prevRestaurants);
-        const serverMsg = data.message || data.error;
-        const hint =
-          res.status === 500 || serverMsg === 'Delete failed'
-            ? `Backend rejected deletion for "${name}" (this vendor likely has linked menu items, orders, or transactions). Deploy the backend deleteRestaurant fix or use Suspend instead.`
-            : serverMsg || `Could not delete "${name}".`;
-        toast.error(hint, 'Delete Failed');
+        toast.error(
+          data.message || data.error || `Could not delete "${name}".`,
+          'Delete Failed'
+        );
         return;
       }
       toast.success(`"${name}" deleted from platform database.`, 'Restaurant Removed');
@@ -975,8 +1025,10 @@ export default function Restaurants({ locations = [] }) {
         <RestaurantDetailDrawer
           restaurant={selectedRestaurant}
           zoneLabel={resolveZoneLabel(selectedRestaurant)}
+          locations={locations}
           onClose={() => setSelectedId(null)}
           onSaveCommission={handleSaveCommission}
+          onSaveZone={handleSaveZone}
           onToggleSuspend={handleToggleSuspend}
           onRequestDelete={(target) => setDeleteTarget(target)}
           onPrev={() => {

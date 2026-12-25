@@ -114,7 +114,7 @@ export default function RiderDashboard({ zones: propZones = [], platformSettings
     const isLocked = current.status === 'ACCEPTED' || current.status === 'RIDER_ASSIGNED';
     const id = current.id || current._id;
     const deliveryFee = Number(current.delivery_fee || 0);
-    const commissionRate = Number(profileRef.current?.delivery_commission_rate || 15);
+    const commissionRate = Number(profileRef.current?.delivery_commission_rate ?? 15);
     const netExpectedPayout =
       current.status === 'DELIVERED' && current.rider_profit != null
         ? Number(current.rider_profit)
@@ -1041,14 +1041,21 @@ export default function RiderDashboard({ zones: propZones = [], platformSettings
 
               {(order.status === 'ACCEPTED' || order.status === 'RIDER_ASSIGNED') && (
                 <div className="space-y-2.5">
-                  <div className="w-full bg-amber-50 text-amber-800 py-3.5 rounded-xl border border-amber-200 font-semibold flex items-center justify-center gap-2.5 px-4 text-xs">
+                  <div className="w-full bg-amber-50 text-amber-800 py-3 rounded-xl border border-amber-200 font-semibold flex items-center justify-center gap-2.5 px-4 text-xs">
                     <Loader2 size={15} className="animate-spin shrink-0" />
                     <span>
                       {order.status === 'RIDER_ASSIGNED'
-                        ? 'Assigned by dispatch. Head to kitchen for handover.'
-                        : 'Head to kitchen. Waiting for vendor handover.'}
+                        ? 'Assigned by dispatch. Head to kitchen for pickup.'
+                        : 'Head to kitchen for food pickup.'}
                     </span>
                   </div>
+                  <button
+                    type="button"
+                    onClick={() => handleHandover(order.id)}
+                    className="w-full bg-indigo-600 text-white py-3.5 rounded-xl font-bold flex items-center justify-center gap-2 text-xs uppercase tracking-wider hover:bg-indigo-700 transition-colors min-h-[46px] cursor-pointer"
+                  >
+                    <Box size={17} /> Confirm: I Have The Food
+                  </button>
                   <button
                     type="button"
                     onClick={() => setRejectOrderTarget(order)}

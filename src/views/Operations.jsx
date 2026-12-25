@@ -202,7 +202,12 @@ export default function Operations({ locations = [] }) {
         return;
       }
 
-      if (nextStatus === 'READY_FOR_PICKUP') {
+      if (nextStatus === 'CONFIRMED') {
+        toast.success(
+          `Order #${order.ticket_number} confirmed! Customer has been notified.`,
+          'Order Confirmed'
+        );
+      } else if (nextStatus === 'READY_FOR_PICKUP') {
         toast.success(
           `Order #${order.ticket_number} is now Ready for Pickup and visible to riders in that restaurant's zone.`,
           'Broadcasted to Fleet'
@@ -388,15 +393,29 @@ export default function Operations({ locations = [] }) {
 
               {preDispatchOrders.map((order) => {
                 const recipient = getOrderRecipient(order);
+                const paymentStatus = String(order.payment_status || 'PENDING').toUpperCase();
+                const isPaid = paymentStatus === 'IN_ESCROW' || paymentStatus === 'SETTLED';
+                const isPaymentFailed = paymentStatus === 'FAILED';
                 return (
                   <div
                     key={order.id}
-                    className="p-4 rounded-2xl border border-amber-200 bg-white shadow-sm space-y-3"
+                    className={`p-4 rounded-2xl border bg-white shadow-sm space-y-3 ${isPaymentFailed ? 'border-rose-200' : 'border-amber-200'}`}
                   >
                     <div className="flex justify-between items-start gap-2">
                       <div className="flex items-center gap-2 flex-wrap">
                         <span className="bg-amber-100 text-amber-800 px-2.5 py-1 rounded-lg text-[10px] font-black uppercase">
                           {order.status.replace(/_/g, ' ')}
+                        </span>
+                        <span
+                          className={`px-2 py-0.5 rounded text-[9px] font-black uppercase border ${
+                            isPaid
+                              ? 'bg-emerald-50 text-emerald-700 border-emerald-200'
+                              : isPaymentFailed
+                                ? 'bg-rose-50 text-rose-700 border-rose-200'
+                                : 'bg-slate-50 text-slate-600 border-slate-200'
+                          }`}
+                        >
+                          {paymentStatus === 'IN_ESCROW' ? 'Paid' : paymentStatus}
                         </span>
                         {recipient.isGuest && (
                           <span className="bg-slate-900 text-white px-2 py-0.5 rounded text-[9px] font-black uppercase tracking-wider">
@@ -431,19 +450,25 @@ export default function Operations({ locations = [] }) {
                     </div>
 
                     <div className="pt-2 border-t border-slate-100 flex gap-2">
-                      <button
-                        type="button"
-                        disabled={updatingOrderId === order.id}
-                        onClick={() => handleAdminOrderStatus(order, 'READY_FOR_PICKUP')}
-                        className="flex-1 py-2 px-3 rounded-xl bg-indigo-600 hover:bg-indigo-700 text-white text-[10px] font-black uppercase tracking-wider flex items-center justify-center gap-1.5 cursor-pointer disabled:opacity-50"
-                      >
-                        {updatingOrderId === order.id ? (
-                          <Loader2 size={12} className="animate-spin" />
-                        ) : (
-                          <Send size={12} />
-                        )}
-                        Broadcast to Riders
-                      </button>
+                      {isPaid ? (
+                        <button
+                          type="button"
+                          disabled={updatingOrderId === order.id}
+                          onClick={() => handleAdminOrderStatus(order, 'READY_FOR_PICKUP')}
+                          className="flex-1 py-2 px-3 rounded-xl bg-indigo-600 hover:bg-indigo-700 text-white text-[10px] font-black uppercase tracking-wider flex items-center justify-center gap-1.5 cursor-pointer disabled:opacity-50"
+                        >
+                          {updatingOrderId === order.id ? (
+                            <Loader2 size={12} className="animate-spin" />
+                          ) : (
+                            <Send size={12} />
+                          )}
+                          Broadcast to Riders
+                        </button>
+                      ) : (
+                        <div className="flex-1 py-2 px-3 rounded-xl bg-slate-100 text-slate-500 text-[10px] font-bold flex items-center justify-center">
+                          {isPaymentFailed ? 'Payment failed' : 'Awaiting payment'}
+                        </div>
+                      )}
                       <button
                         type="button"
                         disabled={updatingOrderId === order.id}
@@ -778,13 +803,18 @@ export default function Operations({ locations = [] }) {
                       </td>
 
                       <td className="px-5 py-4 text-right whitespace-nowrap">
-                        <span
-                          className={`inline-block px-2.5 py-1 rounded-md text-[10px] font-black uppercase tracking-wider border ${getStatusBadgeClass(
-                            order.status
-                          )}`}
-                        >
-                          {String(order.status || 'PENDING').replace(/_/g, ' ')}
-                        </span>
+                        <div className="flex flex-col items-end gap-1">
+                          <span
+                            className={`inline-block px-2.5 py-1 rounded-md text-[10px] font-black uppercase tracking-wider border ${getStatusBadgeClass(
+                              order.status
+                            )}`}
+                          >
+                            {String(order.status || 'PENDING').replace(/_/g, ' ')}
+                          </span>
+                          <span className="text-[10px] font-semibold text-slate-400">
+                            {String(order.payment_status || 'PENDING').replace(/_/g, ' ')}
+                          </span>
+                        </div>
                       </td>
                     </tr>
                   );

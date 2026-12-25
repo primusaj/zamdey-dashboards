@@ -1,7 +1,7 @@
 import React, { useState, useEffect, useCallback } from 'react';
 import { useForm } from 'react-hook-form';
 import { zodResolver } from '@hookform/resolvers/zod';
-import { MapPin, Plus, X, Globe, ShieldCheck, Trash2, Loader2, DollarSign } from 'lucide-react';
+import { MapPin, Plus, X, Globe, ShieldCheck, Trash2, Loader2, DollarSign, Edit2 } from 'lucide-react';
 import { API_URL, DEFAULT_ZONES, fetchSafeZones } from '../config';
 import { useToast } from '../context/ToastContext';
 import { zoneFormSchema } from '../schemas';
@@ -10,6 +10,7 @@ import { FormError, FormLabel } from '../components/FormField';
 export default function Zones({ locations = [], setLocations }) {
   const toast = useToast();
   const [isModalOpen, setIsModalOpen] = useState(false);
+  const [editingZone, setEditingZone] = useState(null);
   const [loading, setLoading] = useState(false);
   const [deleteTarget, setDeleteTarget] = useState(null);
 
@@ -56,38 +57,69 @@ export default function Zones({ locations = [], setLocations }) {
     fetchZones();
   }, [fetchZones]);
 
-  // ➕ 2. CREATE ZONE WITH REACT HOOK FORM + ZOD
+  const openCreateModal = () => {
+    setEditingZone(null);
+    reset({ name: '', base_price: 1000, risk: 'Low', is_active: true });
+    setIsModalOpen(true);
+  };
+
+  const openEditModal = (zone) => {
+    setEditingZone(zone);
+    reset({
+      name: zone.name || '',
+      base_price: Number(zone.base_price ?? 1000),
+      risk: zone.risk || 'Low',
+      is_active: zone.is_active !== false,
+    });
+    setIsModalOpen(true);
+  };
+
+  // ➕ 2. CREATE OR UPDATE ZONE WITH REACT HOOK FORM + ZOD
   const onSubmitZone = async (formData) => {
     setLoading(true);
 
     try {
       const token = localStorage.getItem('token');
+      const isEditing = Boolean(editingZone && !editingZone._isFallback && !String(editingZone.id).startsWith('zone-'));
       const payload = {
         name: formData.name.trim(),
         base_price: Number(formData.base_price),
+        is_active: formData.is_active !== false,
         risk: formData.risk,
       };
 
-      const res = await fetch(`${API_URL}/zones`, {
-        method: 'POST',
-        headers: {
-          'Content-Type': 'application/json',
-          ...(token ? { Authorization: `Bearer ${token}` } : {}),
-        },
-        body: JSON.stringify(payload),
-      });
+      const res = await fetch(
+        isEditing ? `${API_URL}/zones/${editingZone.id}` : `${API_URL}/zones`,
+        {
+          method: isEditing ? 'PUT' : 'POST',
+          headers: {
+            'Content-Type': 'application/json',
+            ...(token ? { Authorization: `Bearer ${token}` } : {}),
+          },
+          body: JSON.stringify(payload),
+        }
+      );
 
       const err = await res.json().catch(() => ({}));
       if (res.ok) {
         await fetchZones();
         setIsModalOpen(false);
+        setEditingZone(null);
         reset();
-        toast.success(`Territory "${formData.name}" successfully deployed at ${formData.base_price.toLocaleString()} XAF base fee.`, 'Zone Deployed');
+        toast.success(
+          isEditing
+            ? `Territory "${formData.name}" updated (${formData.base_price.toLocaleString()} XAF base fee).`
+            : `Territory "${formData.name}" successfully deployed at ${formData.base_price.toLocaleString()} XAF base fee.`,
+          isEditing ? 'Zone Updated' : 'Zone Deployed'
+        );
       } else {
-        toast.error(err.message || err.error || `Failed to create zone "${formData.name}".`, 'Zone Creation Failed');
+        toast.error(
+          err.message || err.error || `Failed to save zone "${formData.name}".`,
+          isEditing ? 'Zone Update Failed' : 'Zone Creation Failed'
+        );
       }
     } catch {
-      toast.error(`Network error creating zone "${formData.name}". Please retry.`, 'Connection Error');
+      toast.error(`Network error saving zone "${formData.name}". Please retry.`, 'Connection Error');
     } finally {
       setLoading(false);
     }
@@ -141,10 +173,7 @@ export default function Zones({ locations = [], setLocations }) {
         </div>
         
         <button 
-          onClick={() => {
-            reset();
-            setIsModalOpen(true);
-          }}
+          onClick={openCreateModal}
           className="w-full sm:w-auto bg-slate-900 text-white px-6 py-3 rounded-lg font-black text-[10px] uppercase tracking-widest hover:bg-black transition-all shadow-md flex items-center justify-center gap-2 min-h-[44px] cursor-pointer"
         >
           <Plus size={16} /> New Zone
@@ -196,8 +225,19 @@ export default function Zones({ locations = [], setLocations }) {
             </div>
 
             {/* Actions */}
-            <div className="px-4 sm:px-5 py-3 bg-slate-50/50 border-t border-slate-50 flex justify-end">
+            <div className="px-4 sm:px-5 py-3 bg-slate-50/50 border-t border-slate-50 flex justify-end gap-1">
+              {!zone._isFallback && !String(zone.id).startsWith('zone-') && (
+                <button
+                  type="button"
+                  onClick={() => openEditModal(zone)}
+                  className="text-slate-400 hover:text-indigo-600 transition-colors p-2 rounded-lg hover:bg-white cursor-pointer"
+                  title="Edit Zone"
+                >
+                  <Edit2 size={15} />
+                </button>
+              )}
               <button 
+                type="button"
                 onClick={() => setDeleteTarget(zone)}
                 className="text-slate-400 hover:text-rose-600 transition-colors p-2 rounded-lg hover:bg-white cursor-pointer"
                 title="Decommission Zone"
@@ -210,10 +250,7 @@ export default function Zones({ locations = [], setLocations }) {
 
         {/* ➕ GHOST CARD */}
         <div 
-          onClick={() => {
-            reset();
-            setIsModalOpen(true);
-          }}
+          onClick={openCreateModal}
           className="border-2 border-dashed border-slate-200 rounded-xl flex flex-col items-center justify-center p-6 sm:p-8 text-slate-300 hover:border-indigo-300 hover:text-indigo-400 cursor-pointer transition-all bg-slate-50/20 min-h-[140px]"
         >
           <Globe size={32} strokeWidth={1.5} />
@@ -233,7 +270,9 @@ export default function Zones({ locations = [], setLocations }) {
             </button>
             
             <div className="mb-6 pr-6">
-              <h3 className="text-xl font-black text-slate-900 uppercase tracking-tight">New Territory Zone</h3>
+              <h3 className="text-xl font-black text-slate-900 uppercase tracking-tight">
+                {editingZone ? 'Edit Territory Zone' : 'New Territory Zone'}
+              </h3>
               <p className="text-[9px] font-bold text-slate-400 uppercase tracking-widest">Platform coverage & rate configuration</p>
             </div>
             
@@ -293,12 +332,23 @@ export default function Zones({ locations = [], setLocations }) {
                 </div>
               </div>
 
+              {editingZone && (
+                <label className="flex items-center justify-between gap-3 p-3 rounded-xl bg-slate-50 border border-slate-200 cursor-pointer">
+                  <span className="text-xs font-bold text-slate-700">Zone Active</span>
+                  <input
+                    type="checkbox"
+                    className="w-4 h-4 accent-slate-900 cursor-pointer"
+                    {...register('is_active')}
+                  />
+                </label>
+              )}
+
               <button 
                 type="submit" 
                 disabled={loading}
                 className="w-full bg-slate-900 text-white py-4 rounded-xl font-black text-[10px] uppercase tracking-[0.2em] shadow-lg hover:bg-black transition-all active:scale-95 flex justify-center items-center gap-2 cursor-pointer disabled:opacity-60"
               >
-                {loading ? <Loader2 className="animate-spin" size={16} /> : 'Deploy Zone'}
+                {loading ? <Loader2 className="animate-spin" size={16} /> : editingZone ? 'Save Changes' : 'Deploy Zone'}
               </button>
             </form>
           </div>

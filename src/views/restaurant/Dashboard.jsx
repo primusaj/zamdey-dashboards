@@ -33,25 +33,45 @@ const StatCard = ({ title, value, icon: Icon, color, subtext }) => (
 
 const OrderCard = ({ order, onUpdateStatus, onHandover }) => {
   const [confirmingReject, setConfirmingReject] = useState(false);
-  const isPending = order.status === 'PENDING' || order.status === 'CONFIRMED';
-  const isPreparing = order.status === 'PREPARING';
-  const isBroadcasting = order.status === 'READY_FOR_PICKUP';
-  const isAccepted = order.status === 'ACCEPTED'; // 🚀 Rider claimed it!
+  const status = String(order.status || '').toUpperCase();
+  const paymentStatus = String(order.payment_status || 'PENDING').toUpperCase();
+  const isPaid = paymentStatus === 'IN_ESCROW' || paymentStatus === 'SETTLED';
+  const isPaymentFailed = paymentStatus === 'FAILED';
+  const isPending = status === 'PENDING';
+  const isConfirmed = status === 'CONFIRMED';
+  const isNewOrConfirmed = isPending || isConfirmed;
+  const isPreparing = status === 'PREPARING';
+  const isBroadcasting = status === 'READY_FOR_PICKUP';
+  const isAccepted = status === 'ACCEPTED' || status === 'RIDER_ASSIGNED';
+
+  const paymentBadge =
+    paymentStatus === 'IN_ESCROW'
+      ? { label: 'Paid (Escrow)', cls: 'bg-emerald-50 text-emerald-700 border-emerald-200' }
+      : paymentStatus === 'SETTLED'
+        ? { label: 'Paid', cls: 'bg-emerald-50 text-emerald-700 border-emerald-200' }
+        : paymentStatus === 'FAILED'
+          ? { label: 'Payment Failed', cls: 'bg-rose-50 text-rose-700 border-rose-200' }
+          : { label: 'Awaiting Payment', cls: 'bg-amber-50 text-amber-700 border-amber-200' };
 
   return (
-    <div className={`bg-white p-3.5 sm:p-4 rounded-xl shadow-sm border mb-4 animate-in fade-in slide-in-from-bottom-2 ${isAccepted ? 'border-emerald-200 bg-emerald-50/30' : 'border-slate-200'}`}>
+    <div className={`bg-white p-3.5 sm:p-4 rounded-xl shadow-sm border mb-4 animate-in fade-in slide-in-from-bottom-2 ${isAccepted ? 'border-emerald-200 bg-emerald-50/30' : isPaymentFailed ? 'border-rose-200' : 'border-slate-200'}`}>
       <div className="flex justify-between items-start mb-3 gap-2">
         <div>
           <span className="font-bold text-base sm:text-lg text-slate-800">#{order.ticket_number}</span>
           <p className="text-xs text-slate-500">{new Date(order.created_at).toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' })}</p>
         </div>
-        <span className={`px-2 py-1 rounded-full text-[10px] font-bold uppercase shrink-0 
-          ${isPending ? 'bg-orange-100 text-orange-700' : 
-            isPreparing ? 'bg-blue-100 text-blue-700' : 
-            isBroadcasting ? 'bg-indigo-100 text-indigo-700' :
-            'bg-emerald-100 text-emerald-700'}`}>
-          {isBroadcasting ? 'BROADCASTING' : order.status.replace(/_/g, ' ')}
-        </span>
+        <div className="flex flex-col items-end gap-1 shrink-0">
+          <span className={`px-2 py-0.5 rounded-md text-[10px] font-bold uppercase
+            ${isNewOrConfirmed ? 'bg-orange-100 text-orange-700' : 
+              isPreparing ? 'bg-blue-100 text-blue-700' : 
+              isBroadcasting ? 'bg-indigo-100 text-indigo-700' :
+              'bg-emerald-100 text-emerald-700'}`}>
+            {isBroadcasting ? 'BROADCASTING' : status.replace(/_/g, ' ')}
+          </span>
+          <span className={`px-2 py-0.5 rounded-md text-[10px] font-semibold border ${paymentBadge.cls}`}>
+            {paymentBadge.label}
+          </span>
+        </div>
       </div>
 
       <div className="space-y-2 mb-4">
@@ -75,7 +95,7 @@ const OrderCard = ({ order, onUpdateStatus, onHandover }) => {
         </div>
         
         {/* ACTION BUTTONS */}
-        {isPending && (
+        {isNewOrConfirmed && (
           confirmingReject ? (
             <div className="flex items-center gap-2">
               <button
@@ -102,17 +122,34 @@ const OrderCard = ({ order, onUpdateStatus, onHandover }) => {
                 type="button"
                 onClick={() => setConfirmingReject(true)}
                 className="bg-red-50 text-red-600 px-3 py-2.5 rounded-lg text-xs font-bold hover:bg-red-100 transition-colors flex items-center justify-center gap-1 border border-red-200 flex-1 min-h-[44px] cursor-pointer"
-                title="Reject and Refund"
+                title="Reject Order"
               >
                 <XCircle size={16} /> Reject
               </button>
-              <button 
-                type="button"
-                onClick={() => onUpdateStatus(order.id, 'PREPARING')}
-                className="bg-slate-900 text-white px-4 py-2.5 rounded-lg text-xs font-bold hover:bg-slate-800 transition-colors flex items-center justify-center gap-2 flex-1 min-h-[44px] cursor-pointer"
-              >
-                Cook <Clock size={16} />
-              </button>
+              {isPaid && isPending && (
+                <button 
+                  type="button"
+                  onClick={() => onUpdateStatus(order.id, 'CONFIRMED')}
+                  className="bg-indigo-600 text-white px-4 py-2.5 rounded-lg text-xs font-bold hover:bg-indigo-700 transition-colors flex items-center justify-center gap-1.5 flex-1 min-h-[44px] cursor-pointer"
+                >
+                  Confirm <CheckCircle size={15} />
+                </button>
+              )}
+              {isPaid && (
+                <button 
+                  type="button"
+                  onClick={() => onUpdateStatus(order.id, 'PREPARING')}
+                  className="bg-slate-900 text-white px-4 py-2.5 rounded-lg text-xs font-bold hover:bg-slate-800 transition-colors flex items-center justify-center gap-1.5 flex-1 min-h-[44px] cursor-pointer"
+                >
+                  Start Cooking <Clock size={15} />
+                </button>
+              )}
+              {!isPaid && !isPaymentFailed && (
+                <div className="flex-1 flex items-center justify-center gap-1.5 text-amber-800 text-[11px] font-semibold bg-amber-50 border border-amber-200 px-3 py-2.5 rounded-lg min-h-[44px]">
+                  <Clock size={13} className="shrink-0" />
+                  Awaiting Payment
+                </div>
+              )}
             </div>
           )
         )}
@@ -192,7 +229,7 @@ export default function RestaurantDashboard({ restaurantName }) {
         const dashData = await dashboardRes.json();
 
         const activeOrders = (Array.isArray(dashData.orders) ? dashData.orders : []).filter((o) =>
-          ['PENDING', 'CONFIRMED', 'PREPARING', 'READY_FOR_PICKUP', 'ACCEPTED'].includes(o.status)
+          ['PENDING', 'CONFIRMED', 'PREPARING', 'READY_FOR_PICKUP', 'RIDER_ASSIGNED', 'ACCEPTED'].includes(o.status)
         );
 
         setOrders(activeOrders);
@@ -260,6 +297,7 @@ export default function RestaurantDashboard({ restaurantName }) {
     });
 
     socket.on('kitchen_wake_up', handleWakeUp);
+    socket.on('order_paid', handleWakeUp);
     socket.on('new_notification', refresh);
     socket.on('broadcast_removed', refresh);
     socket.on('handshake_complete', refresh);
@@ -280,6 +318,7 @@ export default function RestaurantDashboard({ restaurantName }) {
       clearInterval(interval);
       socket.off('connect');
       socket.off('kitchen_wake_up', handleWakeUp);
+      socket.off('order_paid', handleWakeUp);
       socket.off('new_notification', refresh);
       socket.off('broadcast_removed', refresh);
       socket.off('handshake_complete', refresh);
@@ -301,24 +340,25 @@ export default function RestaurantDashboard({ restaurantName }) {
       };
       const body = JSON.stringify({ status: newStatus });
 
-      const primaryUrl =
-        newStatus === 'READY_FOR_PICKUP'
-          ? `${API_URL}/restaurant/orders/${orderId}/status`
-          : `${API_URL}/orders/${orderId}/status`;
-
-      let res = await fetch(primaryUrl, { method: 'PATCH', headers, body });
-
-      if (!res.ok && newStatus === 'READY_FOR_PICKUP' && (res.status === 404 || res.status === 405)) {
-        res = await fetch(`${API_URL}/orders/${orderId}/status`, { method: 'PATCH', headers, body });
-      }
+      const res = await fetch(`${API_URL}/restaurant/orders/${orderId}/status`, {
+        method: 'PATCH',
+        headers,
+        body,
+      });
 
       if (!res.ok) {
         const errorData = await res.json().catch(() => ({}));
         throw new Error(errorData.error || errorData.message || 'Server rejected update');
       }
 
-      if (newStatus === 'READY_FOR_PICKUP') {
+      if (newStatus === 'CONFIRMED') {
+        toast.success('Order confirmed! Customer has been notified.', 'Order Confirmed');
+      } else if (newStatus === 'PREPARING') {
+        toast.success('Order moved to Cooking.', 'Preparing Order');
+      } else if (newStatus === 'READY_FOR_PICKUP') {
         toast.success('Order marked ready and broadcasted to zone riders.', 'Broadcast Active');
+      } else if (newStatus === 'CANCELLED') {
+        toast.info('Order cancelled.', 'Order Rejected');
       }
       setTimeout(fetchDashboard, 400);
     } catch (error) {
@@ -350,7 +390,9 @@ export default function RestaurantDashboard({ restaurantName }) {
 
   const pendingOrders = orders.filter((o) => o.status === 'PENDING' || o.status === 'CONFIRMED');
   const preparingOrders = orders.filter((o) => o.status === 'PREPARING');
-  const outboundOrders = orders.filter((o) => o.status === 'READY_FOR_PICKUP' || o.status === 'ACCEPTED');
+  const outboundOrders = orders.filter((o) =>
+    ['READY_FOR_PICKUP', 'RIDER_ASSIGNED', 'ACCEPTED'].includes(o.status)
+  );
 
   if (loading) return (
     <div className="flex h-96 items-center justify-center flex-col">

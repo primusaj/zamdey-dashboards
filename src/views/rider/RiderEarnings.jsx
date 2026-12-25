@@ -712,11 +712,7 @@ function RiderMoMoModal({ isOpen, onClose, rider, onSuccess }) {
       const body = await res.json().catch(() => ({}));
       if (!res.ok) {
         toast.error(
-          body.message ||
-            body.error ||
-            (res.status === 404
-              ? 'Rider profile MoMo update endpoint (/api/rider/profile PUT) is not deployed on the backend yet.'
-              : 'Failed to update Mobile Money details.'),
+          body.message || body.error || 'Failed to update Mobile Money details.',
           'Update Failed'
         );
         return;
