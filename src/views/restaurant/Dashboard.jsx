@@ -145,25 +145,25 @@ const OrderCard = ({ order, onUpdateStatus, onHandover }) => {
               >
                 <XCircle size={16} /> Reject
               </button>
-              {isPaid && isPending && (
+              {isPending && isPaid && (
                 <button 
                   type="button"
                   onClick={() => onUpdateStatus(order.id, 'CONFIRMED')}
                   className="bg-indigo-600 text-white px-4 py-2.5 rounded-lg text-xs font-bold hover:bg-indigo-700 transition-colors flex items-center justify-center gap-1.5 flex-1 min-h-[44px] cursor-pointer"
                 >
-                  Confirm <CheckCircle size={15} />
+                  Confirm Order <CheckCircle size={15} />
                 </button>
               )}
-              {isPaid && (
+              {isConfirmed && (
                 <button 
                   type="button"
                   onClick={() => onUpdateStatus(order.id, 'PREPARING')}
                   className="bg-slate-900 text-white px-4 py-2.5 rounded-lg text-xs font-bold hover:bg-slate-800 transition-colors flex items-center justify-center gap-1.5 flex-1 min-h-[44px] cursor-pointer"
                 >
-                  Start Cooking <Clock size={15} />
+                  Start Preparing <Clock size={15} />
                 </button>
               )}
-              {!isPaid && !isPaymentFailed && (
+              {isPending && !isPaid && !isPaymentFailed && (
                 <div className="flex-1 flex items-center justify-center gap-1.5 text-amber-800 text-[11px] font-semibold bg-amber-50 border border-amber-200 px-3 py-2.5 rounded-lg min-h-[44px]">
                   <Clock size={13} className="shrink-0" />
                   Awaiting Payment
@@ -179,7 +179,7 @@ const OrderCard = ({ order, onUpdateStatus, onHandover }) => {
             onClick={() => onUpdateStatus(order.id, 'READY_FOR_PICKUP')}
             className="w-full bg-indigo-600 text-white px-4 py-3 rounded-lg text-xs sm:text-sm font-bold hover:bg-indigo-700 transition-colors flex items-center justify-center gap-2 min-h-[44px] cursor-pointer"
           >
-            Ready (Broadcast) <Radar size={16} className="animate-pulse" />
+            Ready for Rider Broadcast <Radar size={16} className="animate-pulse" />
           </button>
         )}
 
@@ -209,9 +209,9 @@ const OrderCard = ({ order, onUpdateStatus, onHandover }) => {
   );
 };
 
-export default function RestaurantDashboard({ restaurantName }) {
+export default function RestaurantDashboard({ restaurantName, user }) {
   const toast = useToast();
-  const [stats, setStats] = useState({ net_earnings: 0, active_count: 0 });
+  const [stats, setStats] = useState({ net_earnings: 0, active_count: 0, pendingPaymentCount: 0 });
   const [profile, setProfile] = useState(null); 
   const [orders, setOrders] = useState([]);
   const [loading, setLoading] = useState(true);
@@ -219,22 +219,36 @@ export default function RestaurantDashboard({ restaurantName }) {
 
   const socketRef = useRef(null);
   const profileRef = useRef(null);
+  const userRef = useRef(user);
   const hasShownErrorRef = useRef(false);
   const inFlightRef = useRef(false);
   const isMountedRef = useRef(true);
 
-  const joinVendorRooms = useCallback((socket, prof) => {
-    if (!socket || !prof) return;
-    if (prof.id) {
-      socket.emit('join_profile_room', { role: 'RESTAURANT', profileId: prof.id });
-      socket.emit('join_profile_room', { role: 'restaurant', profileId: prof.id });
-      socket.emit('join_vendor_room', prof.id);
-    }
-    if (prof.user_id && prof.user_id !== prof.id) {
-      socket.emit('join_profile_room', { role: 'RESTAURANT', profileId: prof.user_id });
-      socket.emit('join_profile_room', { role: 'restaurant', profileId: prof.user_id });
-    }
-    if (prof.zone_id) {
+  useEffect(() => {
+    userRef.current = user;
+  }, [user]);
+
+  const joinVendorRooms = useCallback((socket, prof, activeUser = userRef.current) => {
+    if (!socket) return;
+    const roomIds = new Set();
+    if (prof?.id) roomIds.add(prof.id);
+    if (prof?.user_id) roomIds.add(prof.user_id);
+    if (activeUser?.profile_id) roomIds.add(activeUser.profile_id);
+    if (activeUser?.id) roomIds.add(activeUser.id);
+
+    roomIds.forEach((profileId) => {
+      socket.emit('join_profile_room', { role: 'RESTAURANT', profileId });
+      socket.emit('join_profile_room', { role: 'restaurant', profileId });
+    });
+
+    const vendorRoomIds = new Set();
+    if (prof?.id) vendorRoomIds.add(prof.id);
+    if (activeUser?.profile_id) vendorRoomIds.add(activeUser.profile_id);
+    vendorRoomIds.forEach((vendorId) => {
+      socket.emit('join_vendor_room', vendorId);
+    });
+
+    if (prof?.zone_id) {
       socket.emit('join_zone_room', String(prof.zone_id));
     }
   }, []);
@@ -364,25 +378,25 @@ export default function RestaurantDashboard({ restaurantName }) {
       if (isMountedRef.current) fetchDashboard(false);
     };
 
+    const handleWakeUp = () => {
+      if (isMountedRef.current) fetchDashboard(true);
+    };
+
     const handleConnect = () => {
       if (!isMountedRef.current) return;
-      if (profileRef.current) {
-        joinVendorRooms(socket, profileRef.current);
-      }
+      joinVendorRooms(socket, profileRef.current, userRef.current);
     };
 
     const handleReconnect = () => {
       if (!isMountedRef.current) return;
-      if (profileRef.current) {
-        joinVendorRooms(socket, profileRef.current);
-      }
-      fetchDashboard(false);
+      joinVendorRooms(socket, profileRef.current, userRef.current);
+      fetchDashboard(true);
     };
 
     socket.on('connect', handleConnect);
     socket.io.on('reconnect', handleReconnect);
-    socket.on('kitchen_wake_up', refresh);
-    socket.on('order_paid', refresh);
+    socket.on('kitchen_wake_up', handleWakeUp);
+    socket.on('order_paid', handleWakeUp);
     socket.on('new_notification', refresh);
     socket.on('broadcast_removed', refresh);
     socket.on('handshake_complete', refresh);
@@ -390,7 +404,7 @@ export default function RestaurantDashboard({ restaurantName }) {
 
     const setupSocket = async () => {
       const fetchedProfile = await fetchDashboard(true);
-      if (fetchedProfile && isMountedRef.current) {
+      if ((fetchedProfile || userRef.current?.id || userRef.current?.profile_id) && isMountedRef.current) {
         socket.connect();
       }
     };
@@ -403,8 +417,8 @@ export default function RestaurantDashboard({ restaurantName }) {
       clearInterval(interval);
       socket.off('connect', handleConnect);
       socket.io.off('reconnect', handleReconnect);
-      socket.off('kitchen_wake_up', refresh);
-      socket.off('order_paid', refresh);
+      socket.off('kitchen_wake_up', handleWakeUp);
+      socket.off('order_paid', handleWakeUp);
       socket.off('new_notification', refresh);
       socket.off('broadcast_removed', refresh);
       socket.off('handshake_complete', refresh);
@@ -507,6 +521,8 @@ export default function RestaurantDashboard({ restaurantName }) {
     ['READY_FOR_PICKUP', 'RIDER_ASSIGNED', 'ACCEPTED'].includes(normalizeOrderStatus(o.status))
   );
 
+  const pendingPaymentCount = Number(stats?.pendingPaymentCount || 0);
+
   if (loading) return (
     <div className="flex h-96 items-center justify-center flex-col">
       <Loader2 className="animate-spin text-slate-300 mb-4" size={40} />
@@ -555,7 +571,11 @@ export default function RestaurantDashboard({ restaurantName }) {
           value={pendingOrders.length + preparingOrders.length}
           icon={ShoppingBag} 
           color="bg-blue-500" 
-          subtext="In progress"
+          subtext={
+            pendingPaymentCount > 0
+              ? `In progress · ${pendingPaymentCount} awaiting customer payment`
+              : 'In progress'
+          }
         />
         <StatCard 
           title="Kitchen Status" 
@@ -576,6 +596,12 @@ export default function RestaurantDashboard({ restaurantName }) {
             <div className={`w-3 h-3 rounded-full ${pendingOrders.length > 0 ? 'bg-orange-500 animate-bounce' : 'bg-slate-300'}`}></div>
             <h2 className="font-bold text-slate-700 uppercase tracking-wide text-sm sm:text-base">New Orders ({pendingOrders.length})</h2>
           </div>
+          {pendingPaymentCount > 0 && (
+            <p className="relative z-10 mb-3 px-2.5 py-1.5 rounded-lg bg-amber-50 border border-amber-200 text-amber-800 text-[11px] font-medium flex items-center gap-1.5">
+              <Clock size={12} className="shrink-0 text-amber-600" />
+              {pendingPaymentCount} awaiting customer payment
+            </p>
+          )}
           <div className="relative z-10">
             {pendingOrders.map((order) => <OrderCard key={order.id} order={order} onUpdateStatus={updateStatus} onHandover={handleHandover} />)}
           </div>

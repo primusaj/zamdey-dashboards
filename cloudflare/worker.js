@@ -93,8 +93,12 @@ async function proxyApiRequest(request, env) {
     redirect: 'manual',
   });
 
+  const isUploadsPath =
+    incomingUrl.pathname.startsWith('/uploads/') || incomingUrl.pathname === '/uploads';
   const responseHeaders = new Headers(response.headers);
-  responseHeaders.set('Cache-Control', 'no-store');
+  if (!isUploadsPath) {
+    responseHeaders.set('Cache-Control', 'no-store');
+  }
   for (const [key, value] of corsHeaders.entries()) {
     responseHeaders.set(key, value);
   }

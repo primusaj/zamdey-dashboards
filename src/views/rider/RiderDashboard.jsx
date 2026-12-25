@@ -271,7 +271,10 @@ export default function RiderDashboard({ zones: propZones = [], platformSettings
         let profileData = null;
         if (profileRes.ok) {
           profileData = await profileRes.json();
-          const nextOnline = Boolean(profileData.is_online);
+          const nextOnline =
+            profileData.is_online != null
+              ? Boolean(profileData.is_online)
+              : String(profileData.status || '').toUpperCase() === 'AVAILABLE';
           const prevZone = profileRef.current?.current_zone;
           profileRef.current = profileData;
           isOnlineRef.current = nextOnline;
@@ -413,11 +416,8 @@ export default function RiderDashboard({ zones: propZones = [], platformSettings
 
       if (zoneMatches) {
         mergeBroadcastOrder(orderData);
-        fetchDashboardState(false);
-      } else if (!hasRealZones(zonesRef.current)) {
-        // Real DB zone UUIDs not loaded yet; let backend /rider/orders verify zone match
-        fetchDashboardState(false);
       }
+      fetchDashboardState(false);
     };
 
     const handleBroadcastRemoved = (payload) => {
