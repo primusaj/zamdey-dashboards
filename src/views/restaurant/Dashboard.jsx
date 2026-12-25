@@ -9,10 +9,11 @@ import {
   XCircle,
   PowerOff,
   Radar,
-  Package
+  Package,
+  AlertCircle
 } from 'lucide-react';
 import { io } from 'socket.io-client';
-import { API_URL, BASE_URL, notifySessionExpired } from '../../config';
+import { API_URL, BASE_URL, notifySessionExpired, getFriendlyErrorMessage } from '../../config';
 import { useToast } from '../../context/ToastContext';
 
 // --- COMPONENTS ---
@@ -196,6 +197,7 @@ export default function RestaurantDashboard({ restaurantName }) {
   const [profile, setProfile] = useState(null); 
   const [orders, setOrders] = useState([]);
   const [loading, setLoading] = useState(true);
+  const [loadError, setLoadError] = useState(null);
 
   const socketRef = useRef(null);
   const profileRef = useRef(null);
@@ -253,19 +255,42 @@ export default function RestaurantDashboard({ restaurantName }) {
         if (statsRes.ok) {
           const statsData = await statsRes.json();
           setStats(statsData);
+          setLoadError(null);
+        } else {
+          const statsErr = await statsRes.json().catch(() => ({}));
+          const msg = getFriendlyErrorMessage(
+            statsErr?.message || statsErr?.error,
+            'Could not load earnings stats.',
+            statsRes.status
+          );
+          setLoadError(`Stats HTTP ${statsRes.status}: ${msg}`);
         }
         hasShownErrorRef.current = false;
         
         return dashData.profile;
-      } else if (!hasShownErrorRef.current) {
-        hasShownErrorRef.current = true;
-        toast.error('Could not load restaurant kitchen overview.', 'Sync Failed');
+      } else {
+        const errBody = await dashboardRes.json().catch(() => ({}));
+        const msg = getFriendlyErrorMessage(
+          errBody?.message || errBody?.error,
+          'Could not load restaurant kitchen overview.',
+          dashboardRes.status
+        );
+        setLoadError(`HTTP ${dashboardRes.status}: ${msg}`);
+        if (!hasShownErrorRef.current) {
+          hasShownErrorRef.current = true;
+          toast.error(`HTTP ${dashboardRes.status}: ${msg}`, 'Sync Failed');
+        }
       }
     } catch (error) {
       console.error('Dashboard Fetch Error:', error);
+      const isTimeout = error?.name === 'AbortError';
+      const msg = isTimeout
+        ? 'Request timed out waiting for the kitchen server.'
+        : 'Network error syncing dashboard.';
+      setLoadError(msg);
       if (!hasShownErrorRef.current) {
         hasShownErrorRef.current = true;
-        toast.error('Network error syncing dashboard.', 'Connection Error');
+        toast.error(msg, 'Connection Error');
       }
     } finally {
       clearTimeout(timeoutId);
@@ -417,6 +442,25 @@ export default function RestaurantDashboard({ restaurantName }) {
           <p className="text-xs sm:text-sm text-slate-500">Managing: <span className="font-bold">{restaurantName || profile?.restaurant_name}</span></p>
         </div>
       </div>
+
+      {loadError && (
+        <div
+          role="alert"
+          className="mb-6 p-4 rounded-xl border border-amber-200 bg-amber-50 text-amber-900 text-xs font-medium flex flex-col sm:flex-row sm:items-center justify-between gap-3"
+        >
+          <div className="flex items-start sm:items-center gap-2.5">
+            <AlertCircle size={16} className="text-amber-600 shrink-0 mt-0.5 sm:mt-0" />
+            <span>{loadError}</span>
+          </div>
+          <button
+            type="button"
+            onClick={() => fetchDashboard()}
+            className="px-3.5 py-2 bg-white border border-amber-200 rounded-lg text-xs font-semibold text-amber-900 hover:bg-amber-100 shrink-0 cursor-pointer"
+          >
+            Retry
+          </button>
+        </div>
+      )}
 
       <div className="grid grid-cols-1 sm:grid-cols-2 md:grid-cols-3 gap-4 sm:gap-6 mb-8 sm:mb-10">
         <StatCard 

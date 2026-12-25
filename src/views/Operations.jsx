@@ -20,7 +20,7 @@ import {
 } from 'lucide-react';
 import { io } from 'socket.io-client';
 import { useToast } from '../context/ToastContext';
-import { API_URL, BASE_URL } from '../config';
+import { API_URL, BASE_URL, notifySessionExpired, getFriendlyErrorMessage } from '../config';
 
 const PRE_DISPATCH_STATUSES = ['PENDING', 'CONFIRMED', 'PREPARING'];
 const TRANSIT_STATUSES = ['ACCEPTED', 'RIDER_ASSIGNED', 'PICKED_UP', 'ON_THE_WAY'];
@@ -104,6 +104,10 @@ export default function Operations({ locations = [] }) {
           cache: 'no-store',
         });
 
+        if (ordersRes.status === 401) {
+          notifySessionExpired();
+          return;
+        }
         if (ordersRes.ok) {
           const ordersData = await ordersRes.json();
           const list = extractOrdersArray(ordersData).filter(
@@ -114,7 +118,13 @@ export default function Operations({ locations = [] }) {
           hasShownErrorRef.current = false;
         } else if (!hasShownErrorRef.current) {
           hasShownErrorRef.current = true;
-          toast.error('Could not load live operations queue.', 'Sync Failed');
+          const errBody = await ordersRes.json().catch(() => ({}));
+          const msg = getFriendlyErrorMessage(
+            errBody?.message || errBody?.error,
+            'Could not load live operations queue.',
+            ordersRes.status
+          );
+          toast.error(`HTTP ${ordersRes.status}: ${msg}`, 'Sync Failed');
         }
       } catch (error) {
         console.error('Sync Error:', error);

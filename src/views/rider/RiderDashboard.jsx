@@ -21,7 +21,7 @@ import {
 } from 'lucide-react';
 import { useToast } from '../../context/ToastContext';
 import { otpVerificationSchema } from '../../schemas';
-import { API_URL, BASE_URL, fetchLiveZones, getWhatsAppHref, hasRealZones, notifySessionExpired } from '../../config';
+import { API_URL, BASE_URL, fetchLiveZones, getWhatsAppHref, hasRealZones, notifySessionExpired, getFriendlyErrorMessage } from '../../config';
 import { io } from 'socket.io-client';
 
 const ACCEPT_ERROR_MESSAGES = {
@@ -257,6 +257,7 @@ export default function RiderDashboard({ zones: propZones = [], platformSettings
           }
         }
 
+        const syncErrors = [];
         let profileData = null;
         if (profileRes.ok) {
           profileData = await profileRes.json();
@@ -267,12 +268,22 @@ export default function RiderDashboard({ zones: propZones = [], platformSettings
           riderStatusRef.current = profileData.status || (nextOnline ? 'AVAILABLE' : 'OFFLINE');
           setRiderProfile(profileData);
           setIsOnline(nextOnline);
-          setSyncError(null);
           if (socketRef.current?.connected && prevZone !== profileData.current_zone) {
             joinRooms(socketRef.current, profileData, zonesRef.current);
           }
-        } else if (profileRes.status === 401 || profileRes.status === 403) {
-          setSyncError('Session could not be verified with the rider server.');
+        } else {
+          const errBody = await profileRes.json().catch(() => ({}));
+          const fallback =
+            profileRes.status === 403
+              ? 'Session could not be verified with the rider server.'
+              : 'Could not load rider profile.';
+          syncErrors.push(
+            `Profile HTTP ${profileRes.status}: ${getFriendlyErrorMessage(
+              errBody?.message || errBody?.error,
+              fallback,
+              profileRes.status
+            )}`
+          );
         }
 
         if (ordersRes.ok) {
@@ -294,7 +305,18 @@ export default function RiderDashboard({ zones: propZones = [], platformSettings
 
           setActiveMissions(ongoing);
           setBroadcastMissions(broadcasts);
+        } else {
+          const errBody = await ordersRes.json().catch(() => ({}));
+          syncErrors.push(
+            `Orders HTTP ${ordersRes.status}: ${getFriendlyErrorMessage(
+              errBody?.message || errBody?.error,
+              'Could not load rider orders.',
+              ordersRes.status
+            )}`
+          );
         }
+
+        setSyncError(syncErrors.length > 0 ? syncErrors.join(' · ') : null);
 
         return { profile: profileData, zones: zonesRef.current };
       } catch (error) {

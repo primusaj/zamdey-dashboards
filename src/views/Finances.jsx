@@ -26,7 +26,7 @@ import { z } from 'zod';
 import { useToast } from '../context/ToastContext';
 import { momoNumberRegex } from '../schemas';
 import { FormError, FormLabel } from '../components/FormField';
-import { API_URL, BASE_URL } from '../config';
+import { API_URL, BASE_URL, notifySessionExpired, getFriendlyErrorMessage } from '../config';
 
 function normalizePayoutRequest(req, forcedType) {
   const rawType = String(forcedType || req.requester_type || '').toUpperCase();
@@ -99,6 +99,7 @@ export default function Finances() {
   const [data, setData] = useState(null);
   const [loading, setLoading] = useState(true);
   const [refreshing, setRefreshing] = useState(false);
+  const [loadError, setLoadError] = useState(null);
 
   const [processingId, setProcessingId] = useState(null);
   const [processingRiders, setProcessingRiders] = useState(false);
@@ -116,15 +117,31 @@ export default function Finances() {
         const res = await fetch(`${API_URL}/admin/finances`, {
           headers: { Authorization: `Bearer ${token}` },
         });
+        if (res.status === 401) {
+          notifySessionExpired();
+          return;
+        }
         if (res.ok) {
           setData(await res.json());
-        } else if (manual) {
-          toast.error('Failed to sync financial ledger from server.', 'Sync Error');
+          setLoadError(null);
+        } else {
+          const errBody = await res.json().catch(() => ({}));
+          const msg = getFriendlyErrorMessage(
+            errBody?.message || errBody?.error,
+            'Failed to sync financial ledger from server.',
+            res.status
+          );
+          setLoadError(`HTTP ${res.status}: ${msg}`);
+          if (manual) {
+            toast.error(`HTTP ${res.status}: ${msg}`, 'Sync Error');
+          }
         }
       } catch (error) {
         console.error('Finance Sync Error:', error);
+        const msg = 'Network error syncing financial ledger.';
+        setLoadError(msg);
         if (manual) {
-          toast.error('Network error syncing financial ledger.', 'Connection Error');
+          toast.error(msg, 'Connection Error');
         }
       } finally {
         setLoading(false);
@@ -450,6 +467,26 @@ export default function Finances() {
           </button>
         </div>
       </div>
+
+      {loadError && (
+        <div
+          role="alert"
+          className="p-4 rounded-2xl border border-amber-200 bg-amber-50 text-amber-900 text-xs font-medium flex flex-col sm:flex-row sm:items-center justify-between gap-3"
+        >
+          <div className="flex items-start sm:items-center gap-2.5">
+            <AlertTriangle size={16} className="text-amber-600 shrink-0 mt-0.5 sm:mt-0" />
+            <span>{loadError}</span>
+          </div>
+          <button
+            type="button"
+            onClick={() => fetchFinances(true)}
+            disabled={refreshing}
+            className="px-3.5 py-2 bg-white border border-amber-200 rounded-xl text-xs font-semibold text-amber-900 hover:bg-amber-100 shrink-0 cursor-pointer disabled:opacity-50"
+          >
+            Retry
+          </button>
+        </div>
+      )}
 
       {/* Overview Grid */}
       <div className="grid grid-cols-1 lg:grid-cols-12 gap-6">

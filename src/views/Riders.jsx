@@ -29,7 +29,7 @@ import { useToast } from '../context/ToastContext';
 import { riderFormSchema, riderContractSchema } from '../schemas';
 import { FormError, FormLabel } from '../components/FormField';
 import SingleRiderPayoutModal from '../components/SingleRiderPayoutModal';
-import { API_URL, DEFAULT_ZONES } from '../config';
+import { API_URL, DEFAULT_ZONES, notifySessionExpired, getFriendlyErrorMessage } from '../config';
 
 function RiderDetailDrawer({
   rider,
@@ -333,8 +333,18 @@ export default function Riders({ locations = [] }) {
         const headers = { Authorization: `Bearer ${token}` };
         const res = await fetch(`${API_URL}/admin/riders`, { headers });
 
+        if (res.status === 401) {
+          notifySessionExpired();
+          return;
+        }
         if (!res.ok) {
-          toast.error('Could not load rider fleet roster.', 'Sync Failed');
+          const errBody = await res.json().catch(() => ({}));
+          const msg = getFriendlyErrorMessage(
+            errBody?.message || errBody?.error,
+            'Could not load rider fleet roster.',
+            res.status
+          );
+          toast.error(`HTTP ${res.status}: ${msg}`, 'Sync Failed');
           return;
         }
         const data = await res.json();

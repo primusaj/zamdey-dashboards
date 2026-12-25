@@ -24,7 +24,7 @@ import { zodResolver } from '@hookform/resolvers/zod';
 import { useToast } from '../context/ToastContext';
 import { restaurantPartnerSchema, commissionRateSchema } from '../schemas';
 import { FormError, FormLabel } from '../components/FormField';
-import { API_URL } from '../config';
+import { API_URL, notifySessionExpired, getFriendlyErrorMessage } from '../config';
 
 function RestaurantDetailDrawer({
   restaurant,
@@ -415,6 +415,10 @@ export default function Restaurants({ locations = [] }) {
         const headers = { Authorization: `Bearer ${token}` };
         const res = await fetch(`${API_URL}/admin/restaurants`, { headers });
 
+        if (res.status === 401) {
+          notifySessionExpired();
+          return;
+        }
         if (res.ok) {
           const data = await res.json();
           const list = Array.isArray(data) ? data : data?.restaurants || [];
@@ -426,7 +430,13 @@ export default function Restaurants({ locations = [] }) {
             }))
           );
         } else {
-          toast.error('Could not load restaurant partners.', 'Sync Failed');
+          const errBody = await res.json().catch(() => ({}));
+          const msg = getFriendlyErrorMessage(
+            errBody?.message || errBody?.error,
+            'Could not load restaurant partners.',
+            res.status
+          );
+          toast.error(`HTTP ${res.status}: ${msg}`, 'Sync Failed');
         }
       } catch (error) {
         console.error('Fetch Error:', error);

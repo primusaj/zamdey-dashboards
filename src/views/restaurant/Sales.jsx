@@ -31,7 +31,7 @@ import { z } from 'zod';
 import { io } from 'socket.io-client';
 import { useToast } from '../../context/ToastContext';
 import { FormError, FormLabel } from '../../components/FormField';
-import { API_URL, BASE_URL } from '../../config';
+import { API_URL, BASE_URL, notifySessionExpired, getFriendlyErrorMessage } from '../../config';
 
 const SALES_STAT_COLORS = {
   emerald: 'bg-emerald-50 text-emerald-700 border-emerald-200',
@@ -100,6 +100,7 @@ export default function Sales({ user, onNavigateSettings }) {
   const [payoutRequests, setPayoutRequests] = useState([]);
   const [loading, setLoading] = useState(true);
   const [refreshing, setRefreshing] = useState(false);
+  const [loadError, setLoadError] = useState(null);
   const [period, setPeriod] = useState('7 Days');
   const [isWithdrawModalOpen, setIsWithdrawModalOpen] = useState(false);
 
@@ -121,15 +122,43 @@ export default function Sales({ user, onNavigateSettings }) {
           fetch(`${API_URL}/restaurant/payout-requests`, { headers }).catch(() => null),
         ]);
 
+        if (
+          statsRes.status === 401 ||
+          profileRes.status === 401 ||
+          requestsRes?.status === 401
+        ) {
+          notifySessionExpired();
+          return;
+        }
+
+        const errors = [];
         let statsJson = null;
         if (statsRes.ok) {
           statsJson = await statsRes.json();
           setData(statsJson);
+        } else {
+          const errBody = await statsRes.json().catch(() => ({}));
+          errors.push(
+            `Stats HTTP ${statsRes.status}: ${getFriendlyErrorMessage(
+              errBody?.message || errBody?.error,
+              'Could not load earnings stats.',
+              statsRes.status
+            )}`
+          );
         }
 
         if (profileRes.ok) {
           const profileJson = await profileRes.json();
           setProfile(profileJson);
+        } else {
+          const errBody = await profileRes.json().catch(() => ({}));
+          errors.push(
+            `Profile HTTP ${profileRes.status}: ${getFriendlyErrorMessage(
+              errBody?.message || errBody?.error,
+              'Could not load restaurant profile.',
+              profileRes.status
+            )}`
+          );
         }
 
         if (requestsRes && requestsRes.ok) {
@@ -138,11 +167,24 @@ export default function Sales({ user, onNavigateSettings }) {
           setPayoutRequests(list);
         } else if (Array.isArray(statsJson?.payout_requests)) {
           setPayoutRequests(statsJson.payout_requests);
+        } else if (requestsRes && !requestsRes.ok) {
+          const errBody = await requestsRes.json().catch(() => ({}));
+          errors.push(
+            `Payouts HTTP ${requestsRes.status}: ${getFriendlyErrorMessage(
+              errBody?.message || errBody?.error,
+              'Could not load withdrawal requests.',
+              requestsRes.status
+            )}`
+          );
         }
+
+        setLoadError(errors.length > 0 ? errors.join(' · ') : null);
       } catch (error) {
         console.error('Fetch error:', error);
+        const msg = 'Could not sync latest financial ledger.';
+        setLoadError(msg);
         if (manual) {
-          toast.error('Could not sync latest financial ledger.', 'Sync Error');
+          toast.error(msg, 'Sync Error');
         }
       } finally {
         setLoading(false);
@@ -377,6 +419,26 @@ export default function Sales({ user, onNavigateSettings }) {
           </button>
         </div>
       </div>
+
+      {loadError && (
+        <div
+          role="alert"
+          className="p-4 rounded-2xl border border-amber-200 bg-amber-50 text-amber-900 text-xs font-medium flex flex-col sm:flex-row sm:items-center justify-between gap-3"
+        >
+          <div className="flex items-start sm:items-center gap-2.5">
+            <AlertCircle size={16} className="text-amber-600 shrink-0 mt-0.5 sm:mt-0" />
+            <span>{loadError}</span>
+          </div>
+          <button
+            type="button"
+            onClick={() => fetchData(true)}
+            disabled={refreshing}
+            className="px-3.5 py-2 bg-white border border-amber-200 rounded-xl text-xs font-semibold text-amber-900 hover:bg-amber-100 shrink-0 cursor-pointer disabled:opacity-50"
+          >
+            Retry
+          </button>
+        </div>
+      )}
 
       {/* KPI Cards */}
       <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-4">

@@ -22,7 +22,7 @@ import {
   ExternalLink,
 } from 'lucide-react';
 import { useToast } from '../context/ToastContext';
-import { API_URL, BASE_URL, DEFAULT_ZONES, fetchSafeZones } from '../config';
+import { API_URL, BASE_URL, DEFAULT_ZONES, fetchSafeZones, notifySessionExpired, getFriendlyErrorMessage } from '../config';
 
 const getFileUrl = (path) => {
   if (!path) return null;
@@ -548,6 +548,10 @@ export default function Approvals() {
           fetchSafeZones().catch(() => DEFAULT_ZONES),
         ]);
 
+        if (resApps?.status === 401) {
+          notifySessionExpired();
+          return;
+        }
         if (resApps && resApps.ok) {
           const json = await resApps.json();
           setData({
@@ -555,7 +559,13 @@ export default function Approvals() {
             riders: Array.isArray(json?.riders) ? json.riders : [],
           });
         } else {
-          toast.error('Could not load pending partner applications.', 'Sync Failed');
+          const errBody = resApps ? await resApps.json().catch(() => ({})) : {};
+          const msg = getFriendlyErrorMessage(
+            errBody?.message || errBody?.error,
+            'Could not load pending partner applications.',
+            resApps?.status
+          );
+          toast.error(resApps ? `HTTP ${resApps.status}: ${msg}` : msg, 'Sync Failed');
         }
         if (safeZones && safeZones.length > 0) setZones(safeZones);
       } catch {

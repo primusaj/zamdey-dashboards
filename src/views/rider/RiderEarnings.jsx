@@ -21,7 +21,7 @@ import { io } from 'socket.io-client';
 import { useToast } from '../../context/ToastContext';
 import { momoNumberRegex } from '../../schemas';
 import { FormError, FormLabel } from '../../components/FormField';
-import { API_URL, BASE_URL } from '../../config';
+import { API_URL, BASE_URL, notifySessionExpired, getFriendlyErrorMessage } from '../../config';
 
 const riderMomoSchema = z.object({
   momo_provider: z.enum(['MTN', 'ORANGE'], {
@@ -65,6 +65,7 @@ export default function RiderEarnings({ user }) {
   const [payoutRequests, setPayoutRequests] = useState([]);
   const [loading, setLoading] = useState(true);
   const [refreshing, setRefreshing] = useState(false);
+  const [loadError, setLoadError] = useState(null);
 
   const [isWithdrawModalOpen, setIsWithdrawModalOpen] = useState(false);
   const [isMomoModalOpen, setIsMomoModalOpen] = useState(false);
@@ -86,6 +87,12 @@ export default function RiderEarnings({ user }) {
           fetch(`${API_URL}/rider/payout-requests`, { headers }).catch(() => null),
         ]);
 
+        if (profileRes.status === 401 || requestsRes?.status === 401) {
+          notifySessionExpired();
+          return;
+        }
+
+        const errors = [];
         let profileData = null;
         if (profileRes.ok) {
           profileData = await profileRes.json();
@@ -98,6 +105,10 @@ export default function RiderEarnings({ user }) {
           const ordersUrl = `${API_URL}/orders?${orderParams.toString()}`;
 
           const ordersRes = await fetch(ordersUrl, { headers });
+          if (ordersRes.status === 401) {
+            notifySessionExpired();
+            return;
+          }
           if (ordersRes.ok) {
             const ordersData = await ordersRes.json();
             const list = Array.isArray(ordersData) ? ordersData : [];
@@ -105,7 +116,25 @@ export default function RiderEarnings({ user }) {
               (o) => o.status === 'DELIVERED' && (!o.rider_id || o.rider_id === profileData.id)
             );
             setHistory(myDelivered);
+          } else {
+            const errBody = await ordersRes.json().catch(() => ({}));
+            errors.push(
+              `Orders HTTP ${ordersRes.status}: ${getFriendlyErrorMessage(
+                errBody?.message || errBody?.error,
+                'Could not load completed deliveries.',
+                ordersRes.status
+              )}`
+            );
           }
+        } else {
+          const errBody = await profileRes.json().catch(() => ({}));
+          errors.push(
+            `Profile HTTP ${profileRes.status}: ${getFriendlyErrorMessage(
+              errBody?.message || errBody?.error,
+              'Could not load rider wallet profile.',
+              profileRes.status
+            )}`
+          );
         }
 
         if (requestsRes && requestsRes.ok) {
@@ -114,11 +143,24 @@ export default function RiderEarnings({ user }) {
           setPayoutRequests(reqList);
         } else if (Array.isArray(profileData?.payout_requests)) {
           setPayoutRequests(profileData.payout_requests);
+        } else if (requestsRes && !requestsRes.ok) {
+          const errBody = await requestsRes.json().catch(() => ({}));
+          errors.push(
+            `Payouts HTTP ${requestsRes.status}: ${getFriendlyErrorMessage(
+              errBody?.message || errBody?.error,
+              'Could not load withdrawal requests.',
+              requestsRes.status
+            )}`
+          );
         }
+
+        setLoadError(errors.length > 0 ? errors.join(' · ') : null);
       } catch (error) {
         console.error('Earnings sync error:', error);
+        const msg = 'Could not sync latest wallet balance.';
+        setLoadError(msg);
         if (manual) {
-          toast.error('Could not sync latest wallet balance.', 'Sync Error');
+          toast.error(msg, 'Sync Error');
         }
       } finally {
         setLoading(false);
@@ -194,6 +236,26 @@ export default function RiderEarnings({ user }) {
 
   return (
     <div className="max-w-[520px] mx-auto space-y-5 pb-24 px-1 sm:px-4 font-sans pt-2">
+      {loadError && (
+        <div
+          role="alert"
+          className="p-3.5 rounded-xl border border-amber-200 bg-amber-50 text-amber-900 text-xs font-medium flex items-center justify-between gap-3"
+        >
+          <div className="flex items-start gap-2">
+            <AlertCircle size={16} className="text-amber-600 shrink-0 mt-0.5" />
+            <span>{loadError}</span>
+          </div>
+          <button
+            type="button"
+            onClick={() => fetchEarnings(true)}
+            disabled={refreshing}
+            className="px-3 py-1.5 bg-white border border-amber-200 rounded-lg text-xs font-semibold text-amber-900 hover:bg-amber-100 shrink-0 cursor-pointer disabled:opacity-50"
+          >
+            Retry
+          </button>
+        </div>
+      )}
+
       {/* Wallet Summary */}
       <div className="bg-slate-900 p-6 rounded-2xl border border-slate-800 text-white">
         <div className="flex justify-between items-start gap-3 mb-3">
