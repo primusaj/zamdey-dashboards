@@ -18,10 +18,14 @@ const isCloudflareProxyHost =
     hostname.endsWith('.pages.dev') ||
     hostname.endsWith('.workers.dev'));
 
-// On Cloudflare hosts (zamdey.com, *.pages.dev, *.workers.dev), proxy REST through /api.
-// Everywhere else (including AI Studio ais-dev/ais-pre *.run.app and localhost), talk directly
-// to api.zamdey.com so the AI Studio frontend proxy does not intercept /api/* with a 302 redirect.
-const useSameOriginApiProxy = !envApiUrl && isCloudflareProxyHost;
+const isLocalViteDev =
+  Boolean(import.meta.env.DEV) &&
+  (hostname === 'localhost' || hostname === '127.0.0.1');
+
+// On Cloudflare hosts (zamdey.com, *.pages.dev, *.workers.dev) and local Vite dev,
+// proxy REST through /api. Everywhere else (including AI Studio ais-dev/ais-pre *.run.app),
+// talk directly to api.zamdey.com so the AI Studio frontend proxy does not intercept /api/* with a 302 redirect.
+const useSameOriginApiProxy = !envApiUrl && (isCloudflareProxyHost || isLocalViteDev);
 
 export const API_URL =
   envApiUrl || (useSameOriginApiProxy ? '/api' : `${DEFAULT_BACKEND_ORIGIN}/api`);

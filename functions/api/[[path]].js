@@ -51,7 +51,7 @@ function buildCorsHeaders(requestOrigin, env) {
   headers.set('Access-Control-Allow-Methods', 'GET, POST, PUT, PATCH, DELETE, OPTIONS, HEAD');
   headers.set(
     'Access-Control-Allow-Headers',
-    'Authorization, Content-Type, Accept, Origin, X-Requested-With'
+    'Authorization, Content-Type, Accept, Origin, X-Requested-With, Cache-Control, Pragma'
   );
   headers.set('Access-Control-Max-Age', '86400');
   headers.set('Vary', 'Origin');
