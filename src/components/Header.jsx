@@ -4,7 +4,7 @@ import {
   User, Store, Bike, CreditCard, X, Menu, Phone, MessageCircle 
 } from 'lucide-react';
 import { io } from 'socket.io-client';
-import { API_URL, BASE_URL, broadcastPlatformSettings, getWhatsAppHref } from '../config';
+import { API_URL, BASE_URL, broadcastPlatformSettings, getWhatsAppHref, notifySessionExpired } from '../config';
 
 // 🎧 GLOBAL LOUD AUDIO ENGINE (No MP3 files needed!)
 let globalAudioCtx = null;
@@ -120,6 +120,10 @@ export default function Header({ activeView, userRole, identity, onLogout, platf
           headers: { 'Authorization': `Bearer ${token}` }
         });
 
+        if (res.status === 401) {
+          notifySessionExpired();
+          return;
+        }
         if (res.ok) {
           const data = await res.json();
           if (data.success) {

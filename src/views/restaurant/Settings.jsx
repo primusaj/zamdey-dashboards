@@ -5,13 +5,13 @@ import { z } from 'zod';
 import { 
   Store, MapPin, Phone, Save, Power, 
   ShieldCheck, Loader2, Clock, 
-  Tag, AlignLeft, Camera, UploadCloud, Wallet 
+  Tag, AlignLeft, Camera, UploadCloud, Wallet, AlertCircle, RefreshCw 
 } from 'lucide-react';
 import { useToast } from '../../context/ToastContext';
 import { momoNumberRegex, phoneRegex } from '../../schemas';
 import { FormError, FormLabel } from '../../components/FormField';
 
-import { API_URL, BASE_URL } from '../../config';
+import { API_URL, BASE_URL, notifySessionExpired, getFriendlyErrorMessage } from '../../config';
 
 const restaurantStoreSchema = z.object({
   slogan: z.string().trim().max(100, 'Slogan cannot exceed 100 characters').optional().or(z.literal('')),
@@ -81,6 +81,7 @@ const restaurantStoreSchema = z.object({
 export default function RestaurantSettings({ zones = [] }) {
   const toast = useToast();
   const [loading, setLoading] = useState(true);
+  const [loadError, setLoadError] = useState('');
   const [saving, setSaving] = useState(false);
   const [isOpen, setIsOpen] = useState(false);
   const [restaurantName, setRestaurantName] = useState('Mama Put Kitchen');
@@ -183,12 +184,26 @@ export default function RestaurantSettings({ zones = [] }) {
       if (res.ok) {
         const data = await res.json();
         applyProfileToState(data, false, zones[0]?.id || '');
+        setLoadError('');
+      } else if (res.status === 401) {
+        notifySessionExpired();
+        setLoadError('HTTP 401: Session expired. Please sign in again.');
       } else {
-        toast.error('Could not load storefront profile settings.', 'Load Error');
+        const errBody = await res.json().catch(() => ({}));
+        const safe = getFriendlyErrorMessage(
+          errBody?.message || errBody?.error,
+          'Could not load storefront profile settings.',
+          res.status
+        );
+        const msg = `HTTP ${res.status}: ${safe}`;
+        setLoadError(msg);
+        toast.error(msg, 'Load Error');
       }
     } catch (error) {
       console.error('Settings sync failed:', error);
-      toast.error('Network error loading storefront settings.', 'Connection Error');
+      const msg = 'Network error loading storefront settings.';
+      setLoadError(msg);
+      toast.error(msg, 'Connection Error');
     } finally {
       setLoading(false);
     }
@@ -274,8 +289,15 @@ export default function RestaurantSettings({ zones = [] }) {
         applyProfileToState(resData, false, values.zone_id);
         await fetchProfile();
         toast.success("Storefront settings and profile branding updated successfully!", "Settings Published");
+      } else if (res.status === 401) {
+        notifySessionExpired();
       } else {
-        toast.error(resData.message || resData.error || "Failed to save storefront settings.", "Save Failed");
+        const safe = getFriendlyErrorMessage(
+          resData.message || resData.error,
+          "Failed to save storefront settings.",
+          res.status
+        );
+        toast.error(`HTTP ${res.status}: ${safe}`, "Save Failed");
       }
     } catch {
       toast.error("Network error saving storefront settings. Please retry.", "Connection Error");
@@ -301,7 +323,16 @@ export default function RestaurantSettings({ zones = [] }) {
       const data = await res.json().catch(() => ({}));
       if (!res.ok) {
         setIsOpen(prevStatus);
-        toast.error(data.message || "Unable to update kitchen availability.", "Status Error");
+        if (res.status === 401) {
+          notifySessionExpired();
+          return;
+        }
+        const safe = getFriendlyErrorMessage(
+          data.message || data.error,
+          "Unable to update kitchen availability.",
+          res.status
+        );
+        toast.error(`HTTP ${res.status}: ${safe}`, "Status Error");
         return;
       }
 
@@ -389,6 +420,21 @@ export default function RestaurantSettings({ zones = [] }) {
       </div>
 
       <div className="space-y-6 sm:space-y-8 px-2 sm:px-4 md:px-0">
+        {loadError && (
+          <div className="bg-amber-50 border border-amber-200 rounded-2xl p-4 flex flex-col sm:flex-row sm:items-center justify-between gap-3">
+            <div className="flex items-center gap-2.5 text-xs font-semibold text-amber-800">
+              <AlertCircle size={16} className="shrink-0 text-amber-600" />
+              <span>{loadError}</span>
+            </div>
+            <button
+              type="button"
+              onClick={fetchProfile}
+              className="px-4 py-2 rounded-lg bg-amber-600 text-white text-xs font-semibold hover:bg-amber-700 inline-flex items-center justify-center gap-1.5 cursor-pointer shrink-0"
+            >
+              <RefreshCw size={13} /> Retry
+            </button>
+          </div>
+        )}
         
         {/* 🟢 OPERATIONAL CONTROL CARD */}
         <div className={`p-4 sm:p-8 rounded-2xl sm:rounded-[32px] border-2 transition-all flex flex-col md:flex-row md:items-center justify-between gap-4 sm:gap-6 shadow-sm ${isOpen ? 'bg-emerald-50/70 border-emerald-500/40' : 'bg-white border-slate-200'}`}>

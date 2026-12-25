@@ -18,7 +18,7 @@ import { useToast } from '../context/ToastContext';
 import { contentBannerSchema, categorySchema } from '../schemas';
 import { FormError, FormLabel } from '../components/FormField';
 
-import { API_URL, BASE_URL } from '../config';
+import { API_URL, BASE_URL, notifySessionExpired, getFriendlyErrorMessage } from '../config';
 
 const formatImageUrl = (url) => {
   if (!url || typeof url !== 'string') return '';
@@ -105,30 +105,54 @@ export default function ContentManager() {
         fetch(`${API_URL}/admin/restaurants`, { headers }),
       ]);
 
-      let promoList = [];
-      let catList = [];
+      if (promoRes.status === 401 || catRes.status === 401 || restRes.status === 401) {
+        notifySessionExpired();
+        setLoadError('HTTP 401: Session expired. Please sign in again.');
+        setLoading(false);
+        setRefreshing(false);
+        return;
+      }
+
+      const describeError = async (res, label) => {
+        const body = await res.json().catch(() => ({}));
+        const safe = getFriendlyErrorMessage(
+          body?.message || body?.error,
+          `Could not load ${label}`,
+          res.status
+        );
+        return `${label} (HTTP ${res.status}): ${safe}`;
+      };
+
+      const errors = [];
 
       if (promoRes.ok) {
         const promoJson = await promoRes.json().catch(() => ({}));
-        promoList = extractList(promoJson, ['promotions', 'banners', 'data', 'items']);
+        const promoList = extractList(promoJson, ['promotions', 'banners', 'data', 'items']);
         setPromotions(promoList);
+      } else {
+        errors.push(await describeError(promoRes, 'Promotions'));
       }
 
       if (catRes.ok) {
         const catJson = await catRes.json().catch(() => ({}));
-        catList = extractList(catJson, ['categories', 'data', 'items']);
+        const catList = extractList(catJson, ['categories', 'data', 'items']);
         setCategories(catList);
+      } else {
+        errors.push(await describeError(catRes, 'Categories'));
       }
 
       if (restRes.ok) {
         const restJson = await restRes.json().catch(() => ({}));
         setRestaurants(extractList(restJson, ['restaurants', 'data', 'items']));
+      } else {
+        errors.push(await describeError(restRes, 'Restaurants'));
       }
 
-      if (!promoRes.ok && !catRes.ok) {
-        setLoadError('Unable to sync promotions and categories from server.');
+      if (errors.length > 0) {
+        const msg = errors.join(' · ');
+        setLoadError(msg);
         if (!isBackground) {
-          toast.error('Could not load marketing banners or categories.', 'Load Error');
+          toast.error(msg, 'Load Error');
         }
       } else {
         setLoadError('');
@@ -169,10 +193,16 @@ export default function ContentManager() {
       if (!res.ok) {
         if (type === 'promotions') setPromotions(prevPromos);
         else setCategories(prevCats);
-        toast.error(
-          data.message || data.error || `Failed to delete ${type === 'promotions' ? 'banner' : 'category'}.`,
-          'Delete Failed'
+        if (res.status === 401) {
+          notifySessionExpired();
+          return;
+        }
+        const safe = getFriendlyErrorMessage(
+          data.message || data.error,
+          `Failed to delete ${type === 'promotions' ? 'banner' : 'category'}.`,
+          res.status
         );
+        toast.error(`HTTP ${res.status}: ${safe}`, 'Delete Failed');
         return;
       }
       toast.success(

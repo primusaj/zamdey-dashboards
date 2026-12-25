@@ -17,7 +17,7 @@ import {
   Wallet,
 } from 'lucide-react';
 import { io } from 'socket.io-client';
-import { API_URL, BASE_URL } from '../config';
+import { API_URL, BASE_URL, notifySessionExpired, getFriendlyErrorMessage } from '../config';
 import { useToast } from '../context/ToastContext';
 
 const SEVEN_DAYS_MS = 7 * 24 * 60 * 60 * 1000;
@@ -48,21 +48,32 @@ function isGuestOrderRecord(order) {
   return Boolean((order.guest_name || order.guest_phone) && !order.customer_id && !order.user_id);
 }
 
+function parseCurrencyAmount(value) {
+  if (typeof value === 'number') return Number.isFinite(value) ? value : 0;
+  if (typeof value === 'string') {
+    const cleaned = value.replace(/,/g, '').replace(/[^0-9.-]/g, '');
+    const parsed = Number(cleaned);
+    return Number.isFinite(parsed) ? parsed : 0;
+  }
+  return 0;
+}
+
 function normalizeOrderEntry(order, idx) {
+  const rawTotal = order?.total_amount ?? order?.total ?? 0;
   return {
     id: order?.id || order?._id || `ord-${idx}`,
     ticket_number:
       order?.ticket_number ||
       (order?.id ? String(order.id).slice(-6).toUpperCase() : String(idx + 1)),
     status: String(order?.status || 'PENDING').toUpperCase(),
-    total_amount: Number(order?.total_amount ?? order?.total ?? 0) || 0,
+    total_amount: parseCurrencyAmount(rawTotal),
     restaurant_name:
       order?.restaurant?.restaurant_name ||
       order?.restaurant?.name ||
       order?.restaurant_name ||
       'Restaurant',
     delivery_address: order?.delivery_address || order?.address || '',
-    created_at: order?.created_at || order?.createdAt || null,
+    created_at: order?.created_at || order?.createdAt || order?.date || null,
     is_guest: isGuestOrderRecord(order),
   };
 }
@@ -89,12 +100,12 @@ function normalizeCustomerRecord(raw, idx) {
           : rawOrdersArr.length;
 
   const computedLtvFromHistory = rawOrdersArr.reduce(
-    (sum, o) => sum + (Number(o?.total_amount ?? o?.total ?? 0) || 0),
+    (sum, o) => sum + parseCurrencyAmount(o?.total_amount ?? o?.total ?? 0),
     0
   );
 
   const ltv =
-    Number(raw?.ltv ?? raw?.total_spent ?? raw?.totalSpent ?? computedLtvFromHistory) || 0;
+    parseCurrencyAmount(raw?.ltv ?? raw?.total_spent ?? raw?.totalSpent ?? computedLtvFromHistory);
 
   const createdAt =
     raw?.created_at ||
@@ -423,9 +434,34 @@ export default function Customers() {
         const headers = { Authorization: `Bearer ${token}` };
 
         const [custRes, ordersRes] = await Promise.all([
-          fetch(`${API_URL}/admin/customers`, { headers, cache: 'no-store' }).catch(() => null),
-          fetch(`${API_URL}/admin/orders`, { headers, cache: 'no-store' }).catch(() => null),
+          fetch(`${API_URL}/admin/customers`, { headers, cache: 'no-store' }).catch((err) => ({
+            __networkError: err,
+          })),
+          fetch(`${API_URL}/admin/orders`, { headers, cache: 'no-store' }).catch((err) => ({
+            __networkError: err,
+          })),
         ]);
+
+        if (custRes?.status === 401 || ordersRes?.status === 401) {
+          notifySessionExpired();
+          setLoadError('HTTP 401: Session expired. Please sign in again.');
+          setLoading(false);
+          setRefreshing(false);
+          return;
+        }
+
+        const describeFailure = async (res, label) => {
+          if (!res || res.__networkError) {
+            return `${label}: network error`;
+          }
+          const body = await res.json().catch(() => ({}));
+          const safe = getFriendlyErrorMessage(
+            body?.message || body?.error,
+            `Failed to load ${label}`,
+            res.status
+          );
+          return `${label} (HTTP ${res.status}): ${safe}`;
+        };
 
         const mergedMap = new Map();
 
@@ -547,17 +583,30 @@ export default function Customers() {
           });
         }
 
+        const errors = [];
+        if (!custRes || custRes.__networkError || !custRes.ok) {
+          errors.push(await describeFailure(custRes, 'Customers'));
+        }
+        if (!ordersRes || ordersRes.__networkError || !ordersRes.ok) {
+          errors.push(await describeFailure(ordersRes, 'Orders'));
+        }
+
         if (anySuccess) {
           setCustomers(Array.from(mergedMap.values()));
           setGuestProfiles(Array.from(guestMap.values()));
           setReferenceNow(Date.now());
-          setLoadError('');
-          hasShownErrorRef.current = false;
+          if (errors.length > 0) {
+            setLoadError(errors.join(' · '));
+          } else {
+            setLoadError('');
+            hasShownErrorRef.current = false;
+          }
         } else {
-          setLoadError('Could not load customer directory from server.');
+          const msg = errors.join(' · ') || 'Could not load customer directory from server.';
+          setLoadError(msg);
           if (!hasShownErrorRef.current || manual) {
             hasShownErrorRef.current = true;
-            toast.error('Could not load customer directory.', 'Load Error');
+            toast.error(msg, 'Load Error');
           }
         }
       } catch (error) {

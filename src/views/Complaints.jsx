@@ -20,7 +20,7 @@ import {
 } from 'lucide-react';
 import { io } from 'socket.io-client';
 import { useToast } from '../context/ToastContext';
-import { API_URL, BASE_URL, getWhatsAppHref } from '../config';
+import { API_URL, BASE_URL, getWhatsAppHref, notifySessionExpired, getFriendlyErrorMessage } from '../config';
 
 const TICKET_STATUSES = ['OPEN', 'IN_PROGRESS', 'RESOLVED', 'CLOSED'];
 
@@ -113,6 +113,14 @@ export default function Complaints({ user, platformSettings }) {
           fetch(`${API_URL}/admin/orders`, { headers, cache: 'no-store' }).catch(() => null),
         ]);
 
+        if (ticketsRes?.status === 401 || ordersRes?.status === 401) {
+          notifySessionExpired();
+          setTicketsError('HTTP 401: Session expired. Please sign in again.');
+          setLoading(false);
+          setRefreshing(false);
+          return;
+        }
+
         if (ticketsRes && ticketsRes.ok) {
           const data = await ticketsRes.json().catch(() => ({}));
           const list = Array.isArray(data) ? data : data?.tickets || [];
@@ -121,7 +129,12 @@ export default function Complaints({ user, platformSettings }) {
           hasShownErrorRef.current = false;
         } else {
           const errBody = ticketsRes ? await ticketsRes.json().catch(() => ({})) : {};
-          const msg = errBody.message || 'Unable to load support tickets from the server.';
+          const safe = getFriendlyErrorMessage(
+            errBody?.message || errBody?.error,
+            'Unable to load support tickets from the server.',
+            ticketsRes?.status || null
+          );
+          const msg = ticketsRes?.status ? `HTTP ${ticketsRes.status}: ${safe}` : safe;
           setTicketsError(msg);
           if (isRefresh || !hasShownErrorRef.current) {
             hasShownErrorRef.current = true;
@@ -176,6 +189,16 @@ export default function Complaints({ user, platformSettings }) {
             .sort((a, b) => b.minutes - a.minutes);
 
           setIncidents(delayed);
+        } else if (ordersRes) {
+          const errBody = await ordersRes.json().catch(() => ({}));
+          const safe = getFriendlyErrorMessage(
+            errBody?.message || errBody?.error,
+            'Unable to load delayed order feed.',
+            ordersRes.status
+          );
+          if (isRefresh) {
+            toast.error(`HTTP ${ordersRes.status}: ${safe}`, 'Orders Sync Error');
+          }
         }
       } catch {
         setTicketsError('Network error syncing support tickets.');
@@ -278,10 +301,16 @@ export default function Complaints({ user, platformSettings }) {
       if (!res.ok) {
         setTickets(prevTickets);
         if (selectedTicket?.id === ticket.id) setSelectedTicket(ticket);
-        toast.error(
-          data.message || data.error || 'Could not update ticket status on server.',
-          'Update Failed'
+        if (res.status === 401) {
+          notifySessionExpired();
+          return false;
+        }
+        const safe = getFriendlyErrorMessage(
+          data.message || data.error,
+          'Could not update ticket status on server.',
+          res.status
         );
+        toast.error(`HTTP ${res.status}: ${safe}`, 'Update Failed');
         return false;
       }
 
@@ -332,7 +361,16 @@ export default function Complaints({ user, platformSettings }) {
       const data = await res.json().catch(() => ({}));
       if (!res.ok) {
         setIncidents(prevIncidents);
-        toast.error(data.error || data.message || 'Could not cancel order.', 'Action Failed');
+        if (res.status === 401) {
+          notifySessionExpired();
+          return;
+        }
+        const safe = getFriendlyErrorMessage(
+          data.error || data.message,
+          'Could not cancel order.',
+          res.status
+        );
+        toast.error(`HTTP ${res.status}: ${safe}`, 'Action Failed');
         return;
       }
 

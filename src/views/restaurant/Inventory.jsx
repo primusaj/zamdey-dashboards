@@ -15,12 +15,14 @@ import {
   Star,
   Search,
   UtensilsCrossed,
+  AlertCircle,
+  RefreshCw,
 } from 'lucide-react';
 import { useToast } from '../../context/ToastContext';
 import { menuItemSchema } from '../../schemas';
 import { FormError, FormLabel } from '../../components/FormField';
 
-import { API_URL, BASE_URL } from '../../config';
+import { API_URL, BASE_URL, notifySessionExpired, getFriendlyErrorMessage } from '../../config';
 
 const getItemImagePath = (item) =>
   item?.image_url || item?.image || item?.photo_url || item?.thumbnail || '';
@@ -113,6 +115,7 @@ export default function Inventory() {
   const toast = useToast();
   const [menu, setMenu] = useState([]);
   const [loading, setLoading] = useState(true);
+  const [loadError, setLoadError] = useState('');
   const [searchQuery, setSearchQuery] = useState('');
   const [selectedCategory, setSelectedCategory] = useState('All');
 
@@ -164,12 +167,26 @@ export default function Inventory() {
           ? data
           : data?.items || data?.menu || data?.data || [];
         setMenu(items);
+        setLoadError('');
+      } else if (res.status === 401) {
+        notifySessionExpired();
+        setLoadError('HTTP 401: Session expired. Please sign in again.');
       } else {
-        toast.error('Could not load restaurant menu.', 'Load Error');
+        const errBody = await res.json().catch(() => ({}));
+        const safe = getFriendlyErrorMessage(
+          errBody?.message || errBody?.error,
+          'Could not load restaurant menu.',
+          res.status
+        );
+        const msg = `HTTP ${res.status}: ${safe}`;
+        setLoadError(msg);
+        toast.error(msg, 'Load Error');
       }
     } catch (error) {
       console.error('Menu fetch error:', error);
-      toast.error('Network error loading restaurant menu.', 'Connection Error');
+      const msg = 'Network error loading restaurant menu.';
+      setLoadError(msg);
+      toast.error(msg, 'Connection Error');
     } finally {
       setLoading(false);
     }
@@ -379,12 +396,18 @@ export default function Inventory() {
         closePanel();
         toast.success(`"${baseFields.name}" saved to your live menu.`, 'Menu Updated');
         await fetchMenu();
+      } else if (response && response.status === 401) {
+        setMenu(prevMenu);
+        notifySessionExpired();
       } else {
         setMenu(prevMenu);
-        toast.error(
-          resJson?.message || resJson?.error || `Failed to save "${baseFields.name}".`,
-          'Save Failed'
+        const statusPrefix = response?.status ? `HTTP ${response.status}: ` : '';
+        const safe = getFriendlyErrorMessage(
+          resJson?.message || resJson?.error,
+          `Failed to save "${baseFields.name}".`,
+          response?.status || null
         );
+        toast.error(`${statusPrefix}${safe}`, 'Save Failed');
       }
     } catch {
       setMenu(prevMenu);
@@ -405,7 +428,11 @@ export default function Inventory() {
       const data = await res.json().catch(() => ({}));
       if (!res.ok) {
         setMenu(prevMenu);
-        toast.error(data.message || `Failed to delete "${name}".`, 'Delete Failed');
+        if (res.status === 401) {
+          notifySessionExpired();
+          return;
+        }
+        toast.error(`HTTP ${res.status}: ${getFriendlyErrorMessage(data.message || data.error, `Failed to delete "${name}".`, res.status)}`, 'Delete Failed');
         return;
       }
       toast.success(`"${name}" removed from menu.`, 'Item Deleted');
@@ -429,8 +456,12 @@ export default function Inventory() {
       const data = await res.json().catch(() => ({}));
       if (!res.ok) {
         setMenu(prevMenu);
+        if (res.status === 401) {
+          notifySessionExpired();
+          return;
+        }
         toast.error(
-          data.message || `Could not update stock status for "${item.name}".`,
+          `HTTP ${res.status}: ${getFriendlyErrorMessage(data.message || data.error, `Could not update stock status for "${item.name}".`, res.status)}`,
           'Update Failed'
         );
         return;
@@ -520,6 +551,22 @@ export default function Inventory() {
           ))}
         </div>
       </div>
+
+      {loadError && (
+        <div className="mx-4 sm:mx-6 mt-4 bg-amber-50 border border-amber-200 rounded-xl p-3.5 flex flex-col sm:flex-row sm:items-center justify-between gap-3">
+          <div className="flex items-center gap-2.5 text-xs font-semibold text-amber-800">
+            <AlertCircle size={16} className="shrink-0 text-amber-600" />
+            <span>{loadError}</span>
+          </div>
+          <button
+            type="button"
+            onClick={fetchMenu}
+            className="px-3.5 py-2 rounded-lg bg-amber-600 text-white text-xs font-semibold hover:bg-amber-700 inline-flex items-center justify-center gap-1.5 cursor-pointer shrink-0"
+          >
+            <RefreshCw size={13} /> Retry
+          </button>
+        </div>
+      )}
 
       {/* SQUARED COMPACT FOOD CARD GRID */}
       <div className="flex-1 overflow-y-auto p-4 sm:p-6 bg-slate-50/50">
