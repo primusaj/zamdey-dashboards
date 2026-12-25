@@ -21,7 +21,17 @@ import {
 } from 'lucide-react';
 import { useToast } from '../../context/ToastContext';
 import { otpVerificationSchema } from '../../schemas';
-import { API_URL, BASE_URL, fetchLiveZones, getWhatsAppHref, hasRealZones, notifySessionExpired, getFriendlyErrorMessage } from '../../config';
+import {
+  API_URL,
+  BASE_URL,
+  fetchLiveZones,
+  getWhatsAppHref,
+  hasRealZones,
+  isRoleMismatchMessage,
+  notifyRoleMismatch,
+  notifySessionExpired,
+  getFriendlyErrorMessage,
+} from '../../config';
 import { io } from 'socket.io-client';
 
 const ACCEPT_ERROR_MESSAGES = {
@@ -273,13 +283,19 @@ export default function RiderDashboard({ zones: propZones = [], platformSettings
           }
         } else {
           const errBody = await profileRes.json().catch(() => ({}));
+          const rawMsg = errBody?.message || errBody?.error || '';
+          if (profileRes.status === 403 && isRoleMismatchMessage(rawMsg)) {
+            const match = rawMsg.match(/but got\s*\[([^\]]+)\]/i);
+            notifyRoleMismatch('RIDER', match?.[1] || null);
+            return null;
+          }
           const fallback =
             profileRes.status === 403
               ? 'Session could not be verified with the rider server.'
               : 'Could not load rider profile.';
           syncErrors.push(
             `Profile HTTP ${profileRes.status}: ${getFriendlyErrorMessage(
-              errBody?.message || errBody?.error,
+              rawMsg,
               fallback,
               profileRes.status
             )}`
@@ -287,7 +303,7 @@ export default function RiderDashboard({ zones: propZones = [], platformSettings
         }
 
         if (ordersRes.ok) {
-          const ordersPayload = await ordersRes.json();
+          const ordersPayload = await ordersRes.json().catch(() => ({}));
           const rawOrders = Array.isArray(ordersPayload)
             ? ordersPayload
             : ordersPayload?.orders || [];
@@ -297,19 +313,27 @@ export default function RiderDashboard({ zones: propZones = [], platformSettings
             .filter((o) => o.id);
 
           const ongoing = formattedOrders.filter((o) =>
-            ['RIDER_ASSIGNED', 'ACCEPTED', 'PICKED_UP', 'ON_THE_WAY'].includes(o.status)
+            ['RIDER_ASSIGNED', 'ACCEPTED', 'PICKED_UP', 'ON_THE_WAY'].includes(
+              String(o.status || '').toUpperCase()
+            )
           );
           const broadcasts = formattedOrders.filter(
-            (o) => o.status === 'READY_FOR_PICKUP'
+            (o) => String(o.status || '').toUpperCase() === 'READY_FOR_PICKUP'
           );
 
           setActiveMissions(ongoing);
           setBroadcastMissions(broadcasts);
         } else {
           const errBody = await ordersRes.json().catch(() => ({}));
+          const rawMsg = errBody?.message || errBody?.error || '';
+          if (ordersRes.status === 403 && isRoleMismatchMessage(rawMsg)) {
+            const match = rawMsg.match(/but got\s*\[([^\]]+)\]/i);
+            notifyRoleMismatch('RIDER', match?.[1] || null);
+            return null;
+          }
           syncErrors.push(
             `Orders HTTP ${ordersRes.status}: ${getFriendlyErrorMessage(
-              errBody?.message || errBody?.error,
+              rawMsg,
               'Could not load rider orders.',
               ordersRes.status
             )}`

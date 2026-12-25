@@ -38,10 +38,50 @@ const derivedBaseUrl =
 export const BASE_URL = envSocketUrl || derivedBaseUrl;
 
 export const SESSION_EXPIRED_EVENT = 'zamdey:session_expired';
+export const ROLE_MISMATCH_EVENT = 'zamdey:role_mismatch';
 
 export function notifySessionExpired() {
   if (typeof window !== 'undefined') {
     window.dispatchEvent(new CustomEvent(SESSION_EXPIRED_EVENT));
+  }
+}
+
+export function notifyRoleMismatch(expectedRole = null, actualRole = null) {
+  if (typeof window !== 'undefined') {
+    window.dispatchEvent(
+      new CustomEvent(ROLE_MISMATCH_EVENT, {
+        detail: { expectedRole, actualRole },
+      })
+    );
+  }
+}
+
+export function normalizeAppRole(rawRole) {
+  const raw = String(rawRole || '').trim().toUpperCase();
+  if (raw === 'RESTAURANT' || raw === 'VENDOR') return 'vendor';
+  if (raw === 'RIDER') return 'rider';
+  if (raw === 'ADMIN') return 'admin';
+  return null;
+}
+
+export function isRoleMismatchMessage(message) {
+  if (!message || typeof message !== 'string') return false;
+  return /requires one of\s*\[.*\]\s*,?\s*but got\s*\[.*\]/i.test(message);
+}
+
+// Client-side helper to detect stale localStorage role vs JWT role (not a security boundary)
+export function extractRoleFromToken(token) {
+  if (!token || typeof token !== 'string') return null;
+  try {
+    const parts = token.split('.');
+    if (parts.length !== 3) return null;
+    const base64 = parts[1].replace(/-/g, '+').replace(/_/g, '/');
+    const padded = base64.padEnd(base64.length + ((4 - (base64.length % 4)) % 4), '=');
+    const payload = JSON.parse(atob(padded));
+    const raw = payload?.role || payload?.user?.role || null;
+    return raw ? String(raw).trim().toUpperCase() : null;
+  } catch {
+    return null;
   }
 }
 

@@ -21,7 +21,14 @@ import { io } from 'socket.io-client';
 import { useToast } from '../../context/ToastContext';
 import { momoNumberRegex } from '../../schemas';
 import { FormError, FormLabel } from '../../components/FormField';
-import { API_URL, BASE_URL, notifySessionExpired, getFriendlyErrorMessage } from '../../config';
+import {
+  API_URL,
+  BASE_URL,
+  isRoleMismatchMessage,
+  notifyRoleMismatch,
+  notifySessionExpired,
+  getFriendlyErrorMessage,
+} from '../../config';
 
 const riderMomoSchema = z.object({
   momo_provider: z.enum(['MTN', 'ORANGE'], {
@@ -118,9 +125,15 @@ export default function RiderEarnings({ user }) {
             setHistory(myDelivered);
           } else {
             const errBody = await ordersRes.json().catch(() => ({}));
+            const rawMsg = errBody?.message || errBody?.error || '';
+            if (ordersRes.status === 403 && isRoleMismatchMessage(rawMsg)) {
+              const match = rawMsg.match(/but got\s*\[([^\]]+)\]/i);
+              notifyRoleMismatch('RIDER', match?.[1] || null);
+              return;
+            }
             errors.push(
               `Orders HTTP ${ordersRes.status}: ${getFriendlyErrorMessage(
-                errBody?.message || errBody?.error,
+                rawMsg,
                 'Could not load completed deliveries.',
                 ordersRes.status
               )}`
@@ -128,9 +141,15 @@ export default function RiderEarnings({ user }) {
           }
         } else {
           const errBody = await profileRes.json().catch(() => ({}));
+          const rawMsg = errBody?.message || errBody?.error || '';
+          if (profileRes.status === 403 && isRoleMismatchMessage(rawMsg)) {
+            const match = rawMsg.match(/but got\s*\[([^\]]+)\]/i);
+            notifyRoleMismatch('RIDER', match?.[1] || null);
+            return;
+          }
           errors.push(
             `Profile HTTP ${profileRes.status}: ${getFriendlyErrorMessage(
-              errBody?.message || errBody?.error,
+              rawMsg,
               'Could not load rider wallet profile.',
               profileRes.status
             )}`

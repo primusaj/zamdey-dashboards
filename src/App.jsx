@@ -45,10 +45,13 @@ import {
   PLATFORM_SETTINGS_CHANNEL,
   PLATFORM_SETTINGS_EVENT,
   PLATFORM_SETTINGS_STORAGE_KEY,
+  ROLE_MISMATCH_EVENT,
   SESSION_EXPIRED_EVENT,
+  extractRoleFromToken,
   fetchLiveZones,
   fetchPlatformSettings,
   getCachedPlatformSettings,
+  normalizeAppRole,
   normalizePlatformSettings,
 } from './config';
 
@@ -78,13 +81,8 @@ export default function App() {
   // 🛠️ HELPER: Normalize Roles
   const normalizeUser = (userData, token) => {
     if (!userData) return null;
-    const raw = String(userData.role || '').toUpperCase();
-    let r = userData.role;
-
-    // Map Backend Enums to Frontend Keys
-    if (raw === 'RESTAURANT' || raw === 'VENDOR') r = 'vendor';
-    if (raw === 'RIDER') r = 'rider';
-    if (raw === 'ADMIN') r = 'admin';
+    const mapped = normalizeAppRole(userData.role);
+    const r = mapped || userData.role;
 
     return { ...userData, role: r, token: token || userData.token };
   };
@@ -99,7 +97,19 @@ export default function App() {
 
         if (savedUser && hasValidToken) {
             const parsed = JSON.parse(savedUser);
+            const tokenRawRole = extractRoleFromToken(savedToken);
+            const tokenAppRole = tokenRawRole ? normalizeAppRole(tokenRawRole) : null;
+            if (tokenRawRole && !tokenAppRole) {
+              // Token belongs to a non-portal account (e.g. CUSTOMER)
+              return null;
+            }
             const normalized = normalizeUser(parsed, savedToken);
+            if (tokenAppRole && normalized?.role !== tokenAppRole) {
+              const corrected = { ...normalized, role: tokenAppRole };
+              localStorage.setItem('zamdey_user', JSON.stringify(corrected));
+              localStorage.removeItem('zamdey_last_view');
+              return corrected;
+            }
             if (normalized?.role && ['admin', 'vendor', 'rider'].includes(normalized.role)) {
               return normalized;
             }
@@ -173,8 +183,13 @@ export default function App() {
   };
 
   // 🔄 SYNC DATA & VERIFY SESSION FOR ALL ROLES (non-blocking, parallel, with timeout)
+  const activeToken = user?.token || null;
+  const activeRole = user?.role || null;
+  const activeUserId = user?.id || null;
+  const activeProfileId = user?.profile_id || null;
+
   useEffect(() => {
-    if (!user || !user.token) return undefined;
+    if (!activeToken) return undefined;
     let isMounted = true;
     const syncController = new AbortController();
     const syncTimeoutId = setTimeout(() => syncController.abort(), 15000);
@@ -187,25 +202,82 @@ export default function App() {
       setActiveView('Dashboard');
     };
 
+    const syncFromLocalStorage = () => {
+      try {
+        const savedToken = localStorage.getItem('token');
+        const savedUser = localStorage.getItem('zamdey_user');
+        const hasValidToken =
+          Boolean(savedToken) && savedToken !== 'null' && savedToken !== 'undefined';
+        if (!hasValidToken || !savedUser) {
+          clearSession();
+          return;
+        }
+        const parsed = JSON.parse(savedUser);
+        const tokenRawRole = extractRoleFromToken(savedToken);
+        const tokenAppRole = tokenRawRole ? normalizeAppRole(tokenRawRole) : null;
+        if (tokenRawRole && !tokenAppRole) {
+          clearSession();
+          return;
+        }
+        const nextRole = tokenAppRole || normalizeAppRole(parsed?.role);
+        if (!nextRole) {
+          clearSession();
+          return;
+        }
+        const nextUser = { ...parsed, role: nextRole, token: savedToken };
+        if (savedToken !== activeToken || nextRole !== activeRole || nextUser.id !== activeUserId) {
+          setUser(nextUser);
+          if (nextRole !== activeRole || savedToken !== activeToken) {
+            setActiveView('Dashboard');
+          }
+        }
+      } catch {
+        clearSession();
+      }
+    };
+
     const handleSessionExpired = () => {
       if (!isMounted) return;
       console.warn('Session expired — signing out.');
       clearSession();
     };
 
-    window.addEventListener(SESSION_EXPIRED_EVENT, handleSessionExpired);
+    const handleStorageChange = (event) => {
+      if (!isMounted) return;
+      if (event.key === 'token' || event.key === 'zamdey_user' || event.key === null) {
+        syncFromLocalStorage();
+      }
+    };
 
-    const fetchGlobalData = async () => {
+    const fetchGlobalData = async (tokenToCheck = activeToken) => {
       try {
-        const headers = { Authorization: `Bearer ${user.token}` };
+        const latestToken = localStorage.getItem('token');
+        const effectiveToken =
+          latestToken && latestToken !== 'null' && latestToken !== 'undefined'
+            ? latestToken
+            : tokenToCheck;
+
+        if (!effectiveToken) {
+          clearSession();
+          return;
+        }
+
+        const tokenRawRole = extractRoleFromToken(effectiveToken);
+        const tokenAppRole = tokenRawRole ? normalizeAppRole(tokenRawRole) : null;
+        if (tokenRawRole && !tokenAppRole) {
+          clearSession();
+          return;
+        }
+
+        const headers = { Authorization: `Bearer ${effectiveToken}` };
         const profilePromise = fetch(`${API_URL}/auth/profile`, {
           headers,
           signal: syncController.signal,
         }).catch(() => null);
         const zonesPromise = fetchLiveZones().catch(() => null);
-        const settingsPromise = fetchPlatformSettings(user.token, user.role === 'admin').catch(() => null);
+        const settingsPromise = fetchPlatformSettings(effectiveToken, activeRole === 'admin').catch(() => null);
         const restPromise =
-          user.role === 'admin'
+          activeRole === 'admin' && (!tokenAppRole || tokenAppRole === 'admin')
             ? fetch(`${API_URL}/admin/restaurants`, {
                 headers,
                 signal: syncController.signal,
@@ -225,6 +297,66 @@ export default function App() {
           console.warn('Session expired (401 on /auth/profile) — signing out.');
           clearSession();
           return;
+        }
+
+        if (profileRes && profileRes.ok) {
+          const profilePayload = await profileRes.json().catch(() => null);
+          const profileObj =
+            profilePayload?.user && typeof profilePayload.user === 'object'
+              ? profilePayload.user
+              : profilePayload?.profile && typeof profilePayload.profile === 'object'
+                ? profilePayload.profile
+                : profilePayload;
+          const serverRawRole = profileObj?.role || profilePayload?.role || tokenRawRole;
+          const serverAppRole = normalizeAppRole(serverRawRole);
+
+          if (serverRawRole && !serverAppRole) {
+            console.warn('Account role does not have portal access — signing out.');
+            clearSession();
+            return;
+          }
+
+          if (serverAppRole) {
+            const nextId = profileObj?.id || profileObj?._id || activeUserId;
+            const nextProfileId = profileObj?.profile_id || profilePayload?.profile_id || activeProfileId || null;
+            const roleChanged = serverAppRole !== activeRole;
+            const tokenChanged = effectiveToken !== activeToken;
+            const idChanged = nextId !== activeUserId || nextProfileId !== activeProfileId;
+
+            if (roleChanged || tokenChanged || idChanged) {
+              setUser((prev) => {
+                if (!prev) return prev;
+                const displayName =
+                  profileObj?.full_name || profileObj?.name || prev.full_name || prev.name || 'User';
+                const updated = {
+                  ...prev,
+                  id: nextId,
+                  profile_id: nextProfileId,
+                  full_name: displayName,
+                  name: displayName,
+                  email: profileObj?.email || prev.email,
+                  phone: profileObj?.phone || prev.phone,
+                  role: serverAppRole,
+                  token: effectiveToken,
+                };
+                localStorage.setItem('zamdey_user', JSON.stringify(updated));
+                return updated;
+              });
+              if (roleChanged || tokenChanged) {
+                localStorage.removeItem('zamdey_last_view');
+                setActiveView('Dashboard');
+              }
+            }
+          }
+        } else if (tokenAppRole && tokenAppRole !== activeRole) {
+          setUser((prev) => {
+            if (!prev) return prev;
+            const updated = { ...prev, role: tokenAppRole, token: effectiveToken };
+            localStorage.setItem('zamdey_user', JSON.stringify(updated));
+            return updated;
+          });
+          localStorage.removeItem('zamdey_last_view');
+          setActiveView('Dashboard');
         }
 
         if (zonesData && zonesData.length > 0) {
@@ -252,14 +384,38 @@ export default function App() {
       }
     };
 
+    const handleRoleMismatch = (event) => {
+      if (!isMounted) return;
+      const actualAppRole = normalizeAppRole(event?.detail?.actualRole);
+      if (actualAppRole && actualAppRole !== activeRole) {
+        const latestToken = localStorage.getItem('token') || activeToken;
+        setUser((prev) => {
+          if (!prev) return prev;
+          const updated = { ...prev, role: actualAppRole, token: latestToken };
+          localStorage.setItem('zamdey_user', JSON.stringify(updated));
+          return updated;
+        });
+        localStorage.removeItem('zamdey_last_view');
+        setActiveView('Dashboard');
+        return;
+      }
+      fetchGlobalData();
+    };
+
+    window.addEventListener(SESSION_EXPIRED_EVENT, handleSessionExpired);
+    window.addEventListener(ROLE_MISMATCH_EVENT, handleRoleMismatch);
+    window.addEventListener('storage', handleStorageChange);
+
     fetchGlobalData();
     return () => {
       isMounted = false;
       clearTimeout(syncTimeoutId);
       syncController.abort();
       window.removeEventListener(SESSION_EXPIRED_EVENT, handleSessionExpired);
+      window.removeEventListener(ROLE_MISMATCH_EVENT, handleRoleMismatch);
+      window.removeEventListener('storage', handleStorageChange);
     };
-  }, [user]);
+  }, [activeToken, activeRole, activeUserId, activeProfileId]);
 
   // 📡 KEEP PLATFORM SUPPORT SETTINGS IN SYNC ACROSS TABS & SESSIONS
   useEffect(() => {
